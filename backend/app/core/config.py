@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     git_max_snapshot_size_mb: int = Field(default=500, ge=1)
     git_max_snapshot_file_size_mb: int = Field(default=50, ge=1)
 
+    # 后台分析任务的超时与自测演示延迟（秒）
+    task_timeout_seconds: int = Field(default=600, ge=1, le=3600)
+    task_demo_delay_seconds: float = Field(default=0.0, ge=0, le=3600)
+
     redis_url: str = "redis://localhost:6379/0"
     celery_broker_url: str = "redis://localhost:6379/0"
     celery_result_backend: str = "redis://localhost:6379/1"

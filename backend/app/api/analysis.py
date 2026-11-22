@@ -15,6 +15,7 @@ from app.services.diagram_service import DiagramService
 from app.services.index_service import has_current_index
 from app.services.project_service import ProjectService
 from app.services.task_service import TaskService
+from app.tasks.analysis_worker import submit_diagram_analysis
 from app.core.exceptions import AppException, ConflictException
 from app.models.source_file import SourceFile
 from sqlalchemy import select
@@ -59,7 +60,24 @@ def create_analysis(project_id: int, payload: AnalysisCreate, request: Request, 
                 raise AppException("所选文件不属于项目已解析文件")
 
     preflight_source = (project.last_index_version, project.repository.upload_id if project.repository else None)
+
+    if payload.mode == "async":
+        task = project_service.create_task(current_user, project, "diagram", "图表分析任务已提交，等待后台执行")
+        task.request_json = payload.model_dump()
+        task_id = task.id
+        db.commit()
+        submit_diagram_analysis(
+            task_id,
+            current_user.id,
+            project_id,
+            payload,
+            preflight_source,
+        )
+        data = AnalysisStartOut(task_id=task_id, status=task.status, diagram_id=None).model_dump()
+        return success(data, trace_id=request_trace_id(request))
+
     task = project_service.create_task(current_user, project, "diagram", "图表分析任务已创建")
+    task.request_json = payload.model_dump()
     task.status = "running"
     task.progress = 10
     task.message = "正在准备图表生成"

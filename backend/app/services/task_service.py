@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from app.core.exceptions import ForbiddenException, NotFoundException
 from app.models.analysis_task import AnalysisTask
@@ -44,3 +44,20 @@ class TaskService:
         if task:
             self.get_task(user, task.id)
         return task
+
+    def list_tasks(
+        self,
+        user: User,
+        project_id: int | None = None,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[AnalysisTask], int]:
+        base = select(AnalysisTask).where(AnalysisTask.user_id == user.id)
+        count_stmt = select(func.count()).select_from(AnalysisTask).where(AnalysisTask.user_id == user.id)
+        if project_id is not None:
+            base = base.where(AnalysisTask.project_id == project_id)
+            count_stmt = count_stmt.where(AnalysisTask.project_id == project_id)
+        stmt = base.order_by(AnalysisTask.created_at.desc()).offset((page - 1) * page_size).limit(page_size)
+        items = list(self.db.scalars(stmt).all())
+        total = int(self.db.scalar(count_stmt) or 0)
+        return items, total

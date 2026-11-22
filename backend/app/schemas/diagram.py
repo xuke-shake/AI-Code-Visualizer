@@ -8,6 +8,7 @@ class AnalysisCreate(BaseModel):
     scope: str | None = Field(default=None, max_length=8000)
     title: str | None = Field(default=None, max_length=128)
     parameters: dict | None = None
+    mode: str = Field(default="sync", pattern="^(sync|async)$")
 
     @field_validator("prompt", mode="before")
     @classmethod

@@ -13,6 +13,7 @@ from app.services.audit_service import AuditService
 from app.services.index_service import IndexService
 from app.services.project_service import ProjectService
 from app.services.task_service import TaskService
+from app.tasks.parse_worker import submit_parse
 from app.services.git_service import GitImportError, GitService
 from app.services.diagram_service import DiagramService
 from app.core.config import get_settings
@@ -121,10 +122,16 @@ def parse_project(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if payload.mode == "async":
-        raise HTTPException(status_code=400, detail="当前解析接口仅支持同步模式")
     service = ProjectService(db)
     project = service.get_owned(current_user, project_id)
+
+    if payload.mode == "async":
+        task = service.create_task(current_user, project, "parse", "解析任务已提交，等待后台执行")
+        task_id = task.id
+        db.commit()
+        submit_parse(project_id, task_id)
+        data = TaskStartOut(task_id=task_id, status=task.status, progress=task.progress).model_dump()
+        return success(data, trace_id=request_trace_id(request))
 
     task = service.create_task(current_user, project, "parse", "解析任务已创建")
 

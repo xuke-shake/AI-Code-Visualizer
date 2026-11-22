@@ -10,6 +10,7 @@ from app.core.config import get_settings
 from app.core.exceptions import AppException
 from app.core.middleware import TraceIdMiddleware
 from app.core.responses import fail
+from app.tasks.common import mark_interrupted_tasks
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
@@ -71,6 +72,10 @@ def create_app() -> FastAPI:
     app.add_middleware(TraceIdMiddleware)
 
     app.include_router(api_router)
+
+    @app.on_event("startup")
+    def _mark_orphan_tasks_interrupted() -> None:
+        mark_interrupted_tasks()
 
     @app.get("/health")
     def health():

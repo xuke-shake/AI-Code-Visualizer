@@ -223,6 +223,10 @@ class DiagramService:
         task = self.db.get(AnalysisTask, task_id)
         if task is None:
             raise RuntimeError(f"分析任务不存在: task_id={task_id}")
+        if task.status == "failed":
+            # 任务已被超时/中断标记为失败，本次结果不再发布。
+            self.db.rollback()
+            raise AppException("任务已超时或中断，本次结果未发布")
         task.status = "success"
         task.progress = 100
         task.message = "图表生成成功"
