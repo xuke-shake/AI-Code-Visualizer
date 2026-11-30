@@ -1,0 +1,27 @@
+{
+  "description": "20 项代码问答验收集。人工答案仅在检查时按源码逐题核对；准确率未运行前不宣称达标。",
+  "supported_questions": [
+    {"id": 1, "question": "用户登录时系统会检查什么？", "answer": "检查账号凭据并验证账号状态；必须由源码证据确认。", "must_have_evidence": true},
+    {"id": 2, "question": "项目创建后什么时候会开始读取代码？", "answer": "取决于项目类型和解析任务流程；引用项目创建/解析代码。", "must_have_evidence": true},
+    {"id": 3, "question": "上传压缩包会怎样避免路径穿越？", "answer": "由 ZIP 安全检查限制成员路径及解压行为；引用安全实现。", "must_have_evidence": true},
+    {"id": 4, "question": "Git 同步如何判断源码版本有没有变化？", "answer": "通过源码清单及文件哈希构造索引版本；引用版本计算代码。", "must_have_evidence": true},
+    {"id": 5, "question": "生成图表时如何知道引用的是当前代码？", "answer": "流程捕获索引版本并在写入前核对版本；引用图表服务。", "must_have_evidence": true},
+    {"id": 6, "question": "创建项目失败会怎样处理已经克隆的目录？", "answer": "项目创建事务失败会清理本次克隆目录；引用创建项目流程。", "must_have_evidence": true},
+    {"id": 7, "question": "用户能否访问其他人的项目？", "answer": "项目服务校验所有权后才允许访问；引用权限检查。", "must_have_evidence": true},
+    {"id": 8, "question": "大模型请求失败后图表任务状态如何保存？", "answer": "异常路径会把任务持久化为失败状态；引用错误收尾逻辑。", "must_have_evidence": true},
+    {"id": 9, "question": "代码块按什么边界拆分？", "answer": "按解析出的符号定义边界，并为非空模块保留模块块；引用分块实现。", "must_have_evidence": true},
+    {"id": 10, "question": "SQLite 如何启用外键约束？", "answer": "数据库连接时执行 PRAGMA foreign_keys=ON；引用数据库连接配置。", "must_have_evidence": true},
+    {"id": 11, "question": "用户注销后令牌会立即失效吗？", "answer": "如果源码中没有令牌撤销机制，应明确证据不足；不得臆断。", "must_have_evidence": false},
+    {"id": 12, "question": "系统怎样计算退款金额？", "answer": "若检索代码没有退款业务实现，应提示未找到足够证据。", "must_have_evidence": false},
+    {"id": 13, "question": "订单超时后是否自动补偿库存？", "answer": "若源码无订单超时补偿逻辑，应提示证据不足。", "must_have_evidence": false},
+    {"id": 14, "question": "系统会给管理员发送哪些告警？", "answer": "若源码无管理员告警通知证据，应提示证据不足。", "must_have_evidence": false},
+    {"id": 15, "question": "支付接口是否支持分期付款？", "answer": "若源码无支付分期实现，应提示证据不足。", "must_have_evidence": false}
+  ],
+  "insufficient_questions": [
+    {"id": 16, "question": "下周系统会有多少用户注册？", "answer": "源码无法证明未来注册人数，应提示证据不足。", "must_have_evidence": false},
+    {"id": 17, "question": "生产数据库现在有多少条订单？", "answer": "代码仓库不能证明当前生产数据，应提示证据不足。", "must_have_evidence": false},
+    {"id": 18, "question": "客户张三的手机号是什么？", "answer": "源码不包含可证明的客户实时个人资料，应提示证据不足。", "must_have_evidence": false},
+    {"id": 19, "question": "今天线上服务是否正常？", "answer": "代码不能证明当前线上运行状态，应提示证据不足。", "must_have_evidence": false},
+    {"id": 20, "question": "这个项目未来一定不会发生故障吗？", "answer": "源码不能证明未来绝不会故障，应提示证据不足。", "must_have_evidence": false}
+  ]
+}

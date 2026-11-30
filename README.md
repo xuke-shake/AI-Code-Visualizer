@@ -98,7 +98,7 @@ LLM_MAX_CONTEXT_CHARS=12000
 
 ## 数据库升级
 
-当前迁移终点为 `20261011_0003`。已有数据库升级前，应停止写入并备份数据库及 `storage`，随后在后端目录执行：
+当前迁移终点为 `20261130_0006`。已有数据库升级前，应停止写入并备份数据库及 `storage`，随后在后端目录执行：
 
 ```powershell
 python -m alembic upgrade head

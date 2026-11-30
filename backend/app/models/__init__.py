@@ -11,6 +11,7 @@ from app.models.diagram import Diagram
 from app.models.agent_run import AgentRun
 from app.models.audit_log import AuditLog
 from app.models.upload import Upload
+from app.models.qa_record import QARecord
 
 __all__ = [
     "User",
@@ -26,4 +27,5 @@ __all__ = [
     "AgentRun",
     "AuditLog",
     "Upload",
+    "QARecord",
 ]
