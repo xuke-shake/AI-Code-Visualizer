@@ -96,6 +96,9 @@ export interface FileTreeNode {
 }
 
 export interface DiagramNodeSource {
+  nodeId?: string | null
+  codeVersion?: string | null
+  objectType?: string | null
   fileId?: string | null
   symbolId?: string | null
   fileHash?: string | null

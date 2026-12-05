@@ -61,6 +61,7 @@ class AnalysisContextSnapshot:
     source_files: tuple[SourceFileContext, ...]
     symbols: tuple[SymbolContext, ...]
     chunks: tuple[CodeChunkContext, ...]
+    code_version: str | None = None
 
 
 def safe_label(text: str, max_len: int = 40) -> str:
@@ -306,6 +307,8 @@ class AgentOrchestrator:
                     f"generation_mode={generation_mode}; quality_status={quality_status}; reason={reason}",
                 )
             )
+            code_version = snapshot.code_version if snapshot is not None else None
+            mapping = self._enrich_node_mapping(mapping, code_version, diagram_type)
             return AgentResult(
                 mermaid_code=final_mermaid,
                 node_mapping=mapping,
@@ -674,6 +677,42 @@ class AgentOrchestrator:
         }
 
     @staticmethod
+    def _enrich_node_mapping(
+        mapping: dict,
+        code_version: str | None,
+        diagram_type: str,
+    ) -> dict:
+        """为能对应代码的图对象补齐标识、代码版本与对象类型，抽象对象保持未定位。"""
+        id_prefixes = ("File_", "Sym_", "Cls_", "Module_", "Chunk_")
+        canonical_ids: dict[int, str] = {}
+        for key, info in mapping.items():
+            if not isinstance(info, dict):
+                continue
+            obj_key = id(info)
+            key_text = str(key)
+            if obj_key not in canonical_ids or key_text.startswith(id_prefixes):
+                if key_text.startswith(id_prefixes) or obj_key not in canonical_ids:
+                    canonical_ids[obj_key] = key_text
+
+        enriched: dict = {}
+        for key, info in mapping.items():
+            if not isinstance(info, dict):
+                enriched[key] = info
+                continue
+            item = dict(info)
+            is_unresolved = bool(item.get("unresolved") or not item.get("file_path"))
+            item["node_id"] = item.get("node_id") or canonical_ids.get(id(info), str(key))
+            item["diagram_type"] = diagram_type
+            if is_unresolved:
+                item["code_version"] = None
+                item["object_type"] = "abstract"
+            else:
+                item["code_version"] = code_version or item.get("file_hash")
+                item["object_type"] = "symbol" if item.get("symbol_id") is not None else "file"
+            enriched[key] = item
+        return enriched
+
+    @staticmethod
     def _put_mapping(mapping: dict, key: str, value: dict) -> None:
         """只在没有同名键时写入别名，避免同名符号互相覆盖。"""
 
@@ -824,6 +863,9 @@ class AgentOrchestrator:
         mapping: dict = {}
 
         lines.append("    participant U as 用户")
+        user_info = self._unresolved_source_info("用户角色参与者不对应单个源码位置")
+        self._put_mapping(mapping, "U", user_info)
+        self._put_mapping(mapping, "用户", user_info)
 
         usable_files = source_files[:6]
         chunks_by_file = self._group_chunks_by_file(chunks)
@@ -868,8 +910,10 @@ class AgentOrchestrator:
             '    state "源码已解析" as Parsed',
         ]
 
+        parsed_info = self._unresolved_source_info("解析状态节点不对应单个源码位置")
         mapping: dict = {
-            "Parsed": self._unresolved_source_info("解析状态节点不对应单个源码位置")
+            "Parsed": parsed_info,
+            "源码已解析": parsed_info,
         }
 
         chunks_by_file = self._group_chunks_by_file(chunks)
@@ -945,6 +989,7 @@ class AgentOrchestrator:
                         self._put_mapping(mapping, key, info)
                 lines.append("    }")
                 self._put_mapping(mapping, module_id, file_source_info)
+                self._put_mapping(mapping, module_label, file_source_info)
                 self._put_mapping(mapping, module_name, file_source_info)
                 self._put_mapping(mapping, source_file.relative_path, file_source_info)
                 continue
@@ -970,6 +1015,7 @@ class AgentOrchestrator:
                     code=related_chunk.content if related_chunk else class_symbol.signature or file_code, symbol=class_symbol
                 )
                 self._put_mapping(mapping, class_id, class_info)
+                self._put_mapping(mapping, class_label, class_info)
                 self._put_mapping(mapping, class_symbol.qualified_name or class_symbol.name, class_info)
                 self._put_mapping(mapping, class_symbol.name, class_info)
                 self._put_mapping(mapping, source_file.relative_path, file_source_info)

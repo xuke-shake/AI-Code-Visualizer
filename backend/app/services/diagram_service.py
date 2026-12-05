@@ -164,6 +164,7 @@ class DiagramService:
                 )
                 for item in chunks
             ),
+            code_version=source_revision,
         )
         self.db.rollback()
 

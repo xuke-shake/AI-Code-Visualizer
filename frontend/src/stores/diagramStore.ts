@@ -2,11 +2,44 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { fetchDiagramApi, generateDiagramApi, saveDiagramApi, shareDiagramApi } from '@/api/diagram'
 import type { DiagramDetail, ExportType, GenerateDiagramPayload } from '@/types'
+import { resolveNodeSource, type DiagramClickPayload } from '@/utils/diagramClick'
+
+export interface DiagramHistoryEntry extends DiagramDetail {
+  historyKey: string
+  savedAt: string
+}
+
+const HISTORY_STORAGE_PREFIX = 'ai_code_visualizer_diagram_history_'
+const MAX_HISTORY_ITEMS = 12
+
+function buildHistoryKey(diagram: Pick<DiagramDetail, 'id' | 'version'>): string {
+  return `${diagram.id}:v${diagram.version}`
+}
+
+function readStoredHistory(projectId: string): DiagramHistoryEntry[] {
+  try {
+    const raw = window.localStorage.getItem(`${HISTORY_STORAGE_PREFIX}${projectId}`)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function writeStoredHistory(projectId: string, list: DiagramHistoryEntry[]): void {
+  try {
+    window.localStorage.setItem(`${HISTORY_STORAGE_PREFIX}${projectId}`, JSON.stringify(list.slice(0, MAX_HISTORY_ITEMS)))
+  } catch {
+    // 忽略本地存储空间不足或禁用异常
+  }
+}
 
 export const useDiagramStore = defineStore('diagram', () => {
   const currentDiagram = ref<DiagramDetail | null>(null)
   const editorContent = ref('')
   const selectedNode = ref('')
+  const selectedCandidates = ref<string[]>([])
   const shareUrl = ref('')
   const loading = ref(false)
   const error = ref('')
@@ -14,10 +47,60 @@ export const useDiagramStore = defineStore('diagram', () => {
   const generationMetadata = ref(null as DiagramDetail['generationMetadata'] | null)
   const savedBaseline = ref('')
   const activeProjectId = ref<string | null>(null)
+  const historyList = ref<DiagramHistoryEntry[]>([])
+  const selectedHistoryKey = ref('')
   let requestSequence = 0
   let editorRevision = 0
 
-  const selectedSource = computed(() => currentDiagram.value?.sourceMap?.[selectedNode.value] ?? null)
+  const selectedSource = computed(() =>
+    resolveNodeSource(currentDiagram.value?.sourceMap, selectedNode.value, selectedCandidates.value),
+  )
+
+  const selectedHistoryEntry = computed(() =>
+    historyList.value.find((item) => item.historyKey === selectedHistoryKey.value) ?? null,
+  )
+
+  const latestHistoryKey = computed(() => historyList.value[0]?.historyKey ?? '')
+
+  const isViewingHistory = computed(() =>
+    Boolean(selectedHistoryKey.value && latestHistoryKey.value && selectedHistoryKey.value !== latestHistoryKey.value),
+  )
+
+  function recordHistorySnapshot(projectId: string, diagram: DiagramDetail): void {
+    const key = buildHistoryKey(diagram)
+    const entry: DiagramHistoryEntry = {
+      ...diagram,
+      sourceMap: diagram.sourceMap ? JSON.parse(JSON.stringify(diagram.sourceMap)) : {},
+      generationMetadata: diagram.generationMetadata ? { ...diagram.generationMetadata } : undefined,
+      historyKey: key,
+      savedAt: diagram.updatedAt || new Date().toISOString(),
+    }
+    const existing = historyList.value.filter((item) => item.historyKey !== key)
+    historyList.value = [entry, ...existing].slice(0, MAX_HISTORY_ITEMS)
+    selectedHistoryKey.value = key
+    writeStoredHistory(projectId, historyList.value)
+  }
+
+  function selectHistoryVersion(historyKey: string): boolean {
+    const target = historyList.value.find((item) => item.historyKey === historyKey)
+    if (!target) return false
+    selectedHistoryKey.value = target.historyKey
+    currentDiagram.value = {
+      ...target,
+      sourceMap: target.sourceMap ? JSON.parse(JSON.stringify(target.sourceMap)) : {},
+      generationMetadata: target.generationMetadata ? { ...target.generationMetadata } : undefined,
+    }
+    generationMetadata.value = target.generationMetadata ?? null
+    savedBaseline.value = target.mermaidCode
+    editorRevision += 1
+    editorContent.value = target.mermaidCode
+    dirty.value = false
+    shareUrl.value = target.shareUrl ?? ''
+    selectedNode.value = ''
+    selectedCandidates.value = []
+    error.value = ''
+    return true
+  }
 
   function isCurrent(projectId: string, sequence: number): boolean {
     return activeProjectId.value === projectId && requestSequence === sequence
@@ -29,12 +112,15 @@ export const useDiagramStore = defineStore('diagram', () => {
     currentDiagram.value = null
     editorContent.value = ''
     selectedNode.value = ''
+    selectedCandidates.value = []
     shareUrl.value = ''
     error.value = ''
     dirty.value = false
     generationMetadata.value = null
     savedBaseline.value = ''
     loading.value = false
+    historyList.value = readStoredHistory(projectId)
+    selectedHistoryKey.value = ''
     editorRevision = 0
   }
 
@@ -44,12 +130,15 @@ export const useDiagramStore = defineStore('diagram', () => {
     currentDiagram.value = null
     editorContent.value = ''
     selectedNode.value = ''
+    selectedCandidates.value = []
     shareUrl.value = ''
     error.value = ''
     dirty.value = false
     generationMetadata.value = null
     savedBaseline.value = ''
     loading.value = false
+    historyList.value = []
+    selectedHistoryKey.value = ''
     editorRevision = 0
   }
 
@@ -75,7 +164,9 @@ export const useDiagramStore = defineStore('diagram', () => {
       if (!dirtyAtRequest && editorRevision === revisionAtRequest) editorContent.value = savedBaseline.value
       shareUrl.value = data?.shareUrl ?? ''
       selectedNode.value = ''
+      selectedCandidates.value = []
       dirty.value = editorContent.value !== savedBaseline.value
+      if (data) recordHistorySnapshot(projectId, data)
     } catch (cause) {
       if (isCurrent(projectId, sequence)) error.value = cause instanceof Error ? cause.message : '图表加载失败'
       throw cause
@@ -113,6 +204,8 @@ export const useDiagramStore = defineStore('diagram', () => {
       }
       shareUrl.value = data.shareUrl ?? ''
       selectedNode.value = ''
+      selectedCandidates.value = []
+      recordHistorySnapshot(projectId, data)
     } catch (cause) {
       if (isCurrent(projectId, sequence)) error.value = cause instanceof Error ? cause.message : '图表生成失败'
       throw cause
@@ -149,6 +242,7 @@ export const useDiagramStore = defineStore('diagram', () => {
       if (editorRevision === revisionAtRequest && contentAtRequest !== saved.mermaidCode) {
         dirty.value = true
       }
+      recordHistorySnapshot(projectId, saved)
     } catch (cause) {
       if (isCurrent(projectId, sequence)) error.value = cause instanceof Error ? cause.message : '图表保存失败'
       throw cause
@@ -164,7 +258,14 @@ export const useDiagramStore = defineStore('diagram', () => {
   }
 
   function selectNode(label: string): void {
-    selectedNode.value = label.trim()
+    const trimmed = label.trim()
+    selectedNode.value = trimmed
+    selectedCandidates.value = trimmed ? [trimmed] : []
+  }
+
+  function selectObject(payload: DiagramClickPayload): void {
+    selectedNode.value = (payload.label || payload.nodeId || '').trim()
+    selectedCandidates.value = payload.candidates
   }
 
   async function share(projectId: string): Promise<string> {
@@ -184,11 +285,38 @@ export const useDiagramStore = defineStore('diagram', () => {
 
   async function exportMermaid(projectId: string, type: ExportType): Promise<void> {
     if (!currentDiagram.value || activeProjectId.value !== projectId) return
-    // 导出只消费当前已成功渲染的画布；不再依赖后端占位 export 接口。
     if (!['svg', 'png', 'pdf', 'markdown'].includes(type)) {
       throw new Error(`不支持的导出格式：${type}`)
     }
   }
 
-  return { currentDiagram, editorContent, selectedNode, selectedSource, shareUrl, loading, error, dirty, generationMetadata, activeProjectId, resetForProject, dispose, reset, fetchDiagram, generateDiagram, refreshDiagram, saveDiagram, setEditorContent, selectNode, share, exportMermaid }
+  return {
+    currentDiagram,
+    editorContent,
+    selectedNode,
+    selectedSource,
+    shareUrl,
+    loading,
+    error,
+    dirty,
+    generationMetadata,
+    activeProjectId,
+    historyList,
+    selectedHistoryKey,
+    selectedHistoryEntry,
+    isViewingHistory,
+    resetForProject,
+    dispose,
+    reset,
+    fetchDiagram,
+    generateDiagram,
+    refreshDiagram,
+    saveDiagram,
+    setEditorContent,
+    selectNode,
+    selectObject,
+    selectHistoryVersion,
+    share,
+    exportMermaid,
+  }
 })

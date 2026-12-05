@@ -26,6 +26,7 @@ import { formatDateTime, getProjectStatusLabel } from '@/utils/format'
 
 // 引入TypeScript类型定义（规范变量格式）
 import type { ExportType, MermaidRenderEvent } from '@/types'
+import type { FlowHighlightResult, HighlightStepTarget } from '@/utils/flowHighlight'
 
 // ==============================================
 // 2. 初始化路由 & 状态管理工具
@@ -49,6 +50,77 @@ const renderRequestKey = ref(0)
 const generationOperation = ref(0)
 const renderCertificate = ref<MermaidRenderEvent | null>(null)
 const syncPending = ref(false)
+const highlightedSteps = ref<HighlightStepTarget[]>([])
+const highlightSummary = ref('')
+
+/** 当前流程图中所有有真实源码依据的可选步骤 */
+const availableFlowSteps = computed(() => {
+  const diagram = diagramStore.currentDiagram
+  if (!diagram || diagram.type !== 'flowchart' || !diagram.sourceMap) return []
+  const stepMap = new Map<string, { id: string; label: string }>()
+  for (const [key, info] of Object.entries(diagram.sourceMap)) {
+    if (!info || info.unresolved || !info.filePath) continue
+    const nodeId = info.nodeId || key
+    const existing = stepMap.get(nodeId)
+    const isReadableLabel = key !== nodeId
+    if (!existing) {
+      stepMap.set(nodeId, {
+        id: nodeId,
+        label: isReadableLabel ? key : `${info.filePath}:${info.startLine ?? 1}`,
+      })
+    } else if (isReadableLabel) {
+      existing.label = key
+    }
+  }
+  return Array.from(stepMap.values())
+})
+
+function isStepHighlighted(stepId: string): boolean {
+  return highlightedSteps.value.some((item) => item.id === stepId && item.certain !== false)
+}
+
+function toggleFlowStep(step: { id: string; label: string }): void {
+  const exists = isStepHighlighted(step.id)
+  if (exists) {
+    highlightedSteps.value = highlightedSteps.value.filter((item) => item.id !== step.id)
+  } else {
+    highlightedSteps.value = [
+      ...highlightedSteps.value.filter((item) => item.certain !== false),
+      { id: step.id, label: step.label, certain: true },
+    ]
+  }
+}
+
+function demoUncertainHighlight(): void {
+  highlightedSteps.value = [
+    { id: 'Unknown_Dynamic_Step', label: '未知动态调用步骤', certain: false },
+  ]
+}
+
+function clearFlowHighlights(): void {
+  highlightedSteps.value = []
+  highlightSummary.value = ''
+  canvasRef.value?.clearHighlights?.()
+}
+
+function handleHighlightApplied(result: FlowHighlightResult): void {
+  if (highlightedSteps.value.length === 0) {
+    highlightSummary.value = ''
+    return
+  }
+  const parts: string[] = []
+  if (result.matchedIds.length > 0) parts.push(`已高亮 ${result.matchedIds.length} 个确定步骤`)
+  if (result.ignoredUncertain.length > 0) parts.push(`已忽略不确定关联（未画成确定路径）：${result.ignoredUncertain.join('、')}`)
+  if (result.unmatched.length > 0) parts.push(`未在当前图中找到：${result.unmatched.join('、')}`)
+  highlightSummary.value = parts.join('；')
+}
+
+watch(
+  () => [diagramStore.currentDiagram?.id, diagramStore.currentDiagram?.type],
+  () => {
+    clearFlowHighlights()
+  },
+)
 
 // ==============================================
 // 4. 面板尺寸变量（拖拽时动态修改）
@@ -243,12 +315,56 @@ async function handleSave() {
 // ==============================================
 // 11. 导出功能
 // ==============================================
+const exportTargetLabel = computed(() => {
+  const diagram = diagramStore.selectedHistoryEntry || diagramStore.currentDiagram
+  if (!diagram) return ''
+  return `图 #${diagram.id} · v${diagram.version}`
+})
+
+const DIAGRAM_TYPE_LABELS: Record<string, string> = {
+  flowchart: '流程图',
+  sequenceDiagram: '时序图',
+  stateDiagram: '状态图',
+  classDiagram: '架构类图',
+}
+function handleHistorySelect(event: Event): void {
+  const key = (event.target as HTMLSelectElement).value
+  if (!key) return
+  if (diagramStore.dirty) {
+    infoMessage.value = '当前有未保存修改，已切换并加载所选历史版本。'
+  }
+  const switched = diagramStore.selectHistoryVersion(key)
+  if (switched) {
+    clearFlowHighlights()
+    renderRequestKey.value += 1
+    const target = diagramStore.selectedHistoryEntry
+    if (target) {
+      infoMessage.value = diagramStore.isViewingHistory
+        ? `已切换到历史版本：图 #${target.id} v${target.version}（导出将严格对应此版本）`
+        : `已切换到最新版本：图 #${target.id} v${target.version}`
+    }
+  }
+}
+
 async function handleExport(type: ExportType) {
   try {
-    const title = diagramStore.currentDiagram?.title || 'diagram'
+    const targetDiagram = diagramStore.selectedHistoryEntry || diagramStore.currentDiagram
+    const rawTitle = targetDiagram?.title || 'diagram'
+    const safeTitle = rawTitle.replace(/[\\/:*?"<>|]/g, '_')
+    const versionSuffix = targetDiagram ? `_id${targetDiagram.id}_v${targetDiagram.version}` : ''
+    const fileBaseName = `${safeTitle}${versionSuffix}`
+
     if (type === 'markdown') {
-      downloadText(`\`\`\`mermaid\n${diagramStore.editorContent}\n\`\`\``, `${title}.md`, 'text/markdown')
-      infoMessage.value = 'MARKDOWN 导出成功。'
+      const markdownSource =
+        diagramStore.isViewingHistory && !diagramStore.dirty && targetDiagram
+          ? targetDiagram.mermaidCode
+          : diagramStore.editorContent
+      if (diagramStore.isViewingHistory && targetDiagram && markdownSource !== targetDiagram.mermaidCode) {
+        infoMessage.value = '当前编辑区与选中的历史版本不一致，请先确认后再导出。'
+        return
+      }
+      downloadText(`\`\`\`mermaid\n${markdownSource}\n\`\`\``, `${fileBaseName}.md`, 'text/markdown')
+      infoMessage.value = `${fileBaseName}.md 导出成功。`
       return
     }
 
@@ -259,14 +375,19 @@ async function handleExport(type: ExportType) {
       return
     }
 
-    if (type === 'svg') {
-      downloadText(new XMLSerializer().serializeToString(svg), `${title}.svg`, 'image/svg+xml')
-    } else if (type === 'png') {
-      await downloadSvgAsPng(svg, `${title}.png`)
-    } else {
-      await downloadSvgAsPdf(svg, `${title}.pdf`)
+    if (diagramStore.isViewingHistory && targetDiagram && certificate.code !== targetDiagram.mermaidCode) {
+      infoMessage.value = '当前画布内容与选中的历史版本不一致，已阻止误导出。'
+      return
     }
-    infoMessage.value = `${type.toUpperCase()} 导出成功。`
+
+    if (type === 'svg') {
+      downloadText(new XMLSerializer().serializeToString(svg), `${fileBaseName}.svg`, 'image/svg+xml')
+    } else if (type === 'png') {
+      await downloadSvgAsPng(svg, `${fileBaseName}.png`)
+    } else {
+      await downloadSvgAsPdf(svg, `${fileBaseName}.pdf`)
+    }
+    infoMessage.value = `${fileBaseName}.${type} 导出成功。`
   } catch (cause) {
     infoMessage.value = cause instanceof Error ? cause.message : '导出失败'
     diagramStore.error = infoMessage.value
@@ -494,12 +615,29 @@ onBeforeUnmount(() => {
         <button class="btn-secondary" @click="router.push('/projects')">项目列表</button>
         <button v-if="userStore.isAdmin" class="btn-secondary" @click="router.push('/admin')">管理员后台</button>
             <button class="btn-secondary" :disabled="syncPending || diagramStore.loading" @click="handleSync">同步代码</button>
+            <select
+       v-if="diagramStore.historyList.length > 0"
+       class="history-select"
+       :value="diagramStore.selectedHistoryKey"
+       @change="handleHistorySelect"
+     >
+       <option
+         v-for="(item, idx) in diagramStore.historyList"
+         :key="item.historyKey"
+         :value="item.historyKey"
+       >
+         {{ idx === 0 ? '最新' : '历史' }} · 图#{{ item.id }} v{{ item.version }} ({{ DIAGRAM_TYPE_LABELS[item.type] || item.type }})
+       </option>
+     </select>
         <button class="btn-primary" @click="exportVisible = true">导出</button>
         <button class="btn-secondary" @click="logout">退出</button>
       </div>
     </header>
 
     <div class="workspace-notices">
+    <div v-if="diagramStore.isViewingHistory && diagramStore.selectedHistoryEntry" class="page-card notice info">
+     当前正在查看历史版本：图 #{{ diagramStore.selectedHistoryEntry.id }} v{{ diagramStore.selectedHistoryEntry.version }}，点击“导出”将严格导出该版本（不误导出最新版）。
+   </div>
       <div v-if="noticeVisible && (currentProject?.status === 'outdated' || diagramStore.currentDiagram?.outdated)" class="page-card notice warning">
         <button class="workspace-notices-btn" @click="noticeVisible = false">×</button>
         当前图表已过期，建议重新生成 Mermaid 结果。
@@ -528,13 +666,32 @@ onBeforeUnmount(() => {
 
       <!-- 中间画布 + 底部编辑器 -->
       <div class="center-column">
+  <div v-if="diagramStore.currentDiagram?.type === 'flowchart' && availableFlowSteps.length > 0" class="page-card highlight-bar">
+          <span class="highlight-title">步骤高亮：</span>
+          <button
+            v-for="step in availableFlowSteps.slice(0, 6)"
+            :key="step.id"
+            class="btn-secondary step-chip"
+            :class="{ active: isStepHighlighted(step.id) }"
+            @click="toggleFlowStep(step)"
+          >
+            {{ step.label }}
+          </button>
+          <button class="btn-secondary step-chip" @click="demoUncertainHighlight">测试未知关联</button>
+          <button class="btn-secondary step-chip" :disabled="highlightedSteps.length === 0" @click="clearFlowHighlights">清除高亮</button>
+          <span v-if="highlightSummary" class="highlight-summary">{{ highlightSummary }}</span>
+        </div>
+
         <div class="canvas-area">
-  <MermaidCanvas
+          <MermaidCanvas
             ref="canvasRef"
             :code="diagramStore.editorContent"
             :loading="diagramStore.loading"
             :render-request-key="renderRequestKey"
-            @node-click="diagramStore.selectNode"
+            :diagram-type="diagramStore.currentDiagram?.type"
+            :highlighted-steps="highlightedSteps"
+            @object-click="diagramStore.selectObject"
+            @highlight-applied="handleHighlightApplied"
             @pending="handleRenderPending"
             @render-error="handleRenderError"
             @rendered="handleRenderSuccess"
@@ -568,7 +725,11 @@ onBeforeUnmount(() => {
               <span class="panel-title">源码</span>
               <button class="panel-toggle" @click="sourcePanelVisible = false">×</button>
             </div>
-            <SourcePanel :selected-label="diagramStore.selectedNode" :source="diagramStore.selectedSource" />
+            <SourcePanel
+  :selected-label="diagramStore.selectedNode"
+  :source="diagramStore.selectedSource"
+  :edited="diagramStore.dirty || diagramStore.generationMetadata?.generationMode === 'edited'"
+/>
             <div v-if="aiPanelVisible" class="resizer resizer-left" :class="{ active: dragType === 'source' }" @mousedown="startDrag('source', $event)" ></div>
           </div>
 
@@ -593,11 +754,14 @@ onBeforeUnmount(() => {
 
     <!-- 导出弹窗 -->
     <ExportDialog
-      :visible="exportVisible"
-      :image-export-disabled="renderFailed || !diagramStore.editorContent.trim()"
-      @close="exportVisible = false"
-      @export="handleExport"
-    />
+   :visible="exportVisible"
+   :image-export-disabled="renderFailed || !diagramStore.editorContent.trim()"
+   :target-title="diagramStore.currentDiagram?.title"
+   :target-version-label="exportTargetLabel"
+   :is-history-version="diagramStore.isViewingHistory"
+   @close="exportVisible = false"
+   @export="handleExport"
+ />
   </main>
 </template>
 <style scoped>
@@ -1019,5 +1183,43 @@ onBeforeUnmount(() => {
     flex-direction: column; /* 头部改为垂直排列 */
     align-items: stretch; /* 宽度拉伸铺满 */
   }
+}
+.highlight-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  margin-bottom: 4px;
+  font-size: 11px;
+}
+
+.highlight-title {
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.step-chip {
+  padding: 2px 6px;
+  font-size: 11px;
+}
+
+.step-chip.active {
+  background: #fff3cd;
+  border-color: #d97706;
+  color: #92400e;
+  font-weight: 600;
+}
+
+.highlight-summary {
+  color: #b45309;
+  font-size: 11px;
+  margin-left: 4px;
+}
+.history-select {
+  max-width: 160px;
+  height: 26px;
+  font-size: 11px;
+  padding: 0 4px;
 }
 </style>
