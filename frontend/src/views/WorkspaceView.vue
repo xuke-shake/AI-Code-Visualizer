@@ -26,7 +26,13 @@ import { formatDateTime, getProjectStatusLabel } from '@/utils/format'
 
 // 引入TypeScript类型定义（规范变量格式）
 import type { ExportType, MermaidRenderEvent } from '@/types'
-import type { FlowHighlightResult, HighlightStepTarget } from '@/utils/flowHighlight'
+
+//add
+import FunctionSelector from '@/components/FunctionSelector.vue'
+import { useAnalysisStore } from '@/stores/analysisStore'
+import QaPanel from '@/components/QaPanel.vue'
+import HistoryPanel from '@/components/HistoryPanel.vue'
+
 
 // ==============================================
 // 2. 初始化路由 & 状态管理工具
@@ -37,6 +43,8 @@ const userStore = useUserStore()
 const projectStore = useProjectStore()
 const diagramStore = useDiagramStore()
 const taskStore = useTaskStore()
+const analysisStore = useAnalysisStore()
+
 
 // ==============================================
 // 3. 模板引用 & 页面状态变量
@@ -50,77 +58,6 @@ const renderRequestKey = ref(0)
 const generationOperation = ref(0)
 const renderCertificate = ref<MermaidRenderEvent | null>(null)
 const syncPending = ref(false)
-const highlightedSteps = ref<HighlightStepTarget[]>([])
-const highlightSummary = ref('')
-
-/** 当前流程图中所有有真实源码依据的可选步骤 */
-const availableFlowSteps = computed(() => {
-  const diagram = diagramStore.currentDiagram
-  if (!diagram || diagram.type !== 'flowchart' || !diagram.sourceMap) return []
-  const stepMap = new Map<string, { id: string; label: string }>()
-  for (const [key, info] of Object.entries(diagram.sourceMap)) {
-    if (!info || info.unresolved || !info.filePath) continue
-    const nodeId = info.nodeId || key
-    const existing = stepMap.get(nodeId)
-    const isReadableLabel = key !== nodeId
-    if (!existing) {
-      stepMap.set(nodeId, {
-        id: nodeId,
-        label: isReadableLabel ? key : `${info.filePath}:${info.startLine ?? 1}`,
-      })
-    } else if (isReadableLabel) {
-      existing.label = key
-    }
-  }
-  return Array.from(stepMap.values())
-})
-
-function isStepHighlighted(stepId: string): boolean {
-  return highlightedSteps.value.some((item) => item.id === stepId && item.certain !== false)
-}
-
-function toggleFlowStep(step: { id: string; label: string }): void {
-  const exists = isStepHighlighted(step.id)
-  if (exists) {
-    highlightedSteps.value = highlightedSteps.value.filter((item) => item.id !== step.id)
-  } else {
-    highlightedSteps.value = [
-      ...highlightedSteps.value.filter((item) => item.certain !== false),
-      { id: step.id, label: step.label, certain: true },
-    ]
-  }
-}
-
-function demoUncertainHighlight(): void {
-  highlightedSteps.value = [
-    { id: 'Unknown_Dynamic_Step', label: '未知动态调用步骤', certain: false },
-  ]
-}
-
-function clearFlowHighlights(): void {
-  highlightedSteps.value = []
-  highlightSummary.value = ''
-  canvasRef.value?.clearHighlights?.()
-}
-
-function handleHighlightApplied(result: FlowHighlightResult): void {
-  if (highlightedSteps.value.length === 0) {
-    highlightSummary.value = ''
-    return
-  }
-  const parts: string[] = []
-  if (result.matchedIds.length > 0) parts.push(`已高亮 ${result.matchedIds.length} 个确定步骤`)
-  if (result.ignoredUncertain.length > 0) parts.push(`已忽略不确定关联（未画成确定路径）：${result.ignoredUncertain.join('、')}`)
-  if (result.unmatched.length > 0) parts.push(`未在当前图中找到：${result.unmatched.join('、')}`)
-  highlightSummary.value = parts.join('；')
-}
-
-watch(
-  () => [diagramStore.currentDiagram?.id, diagramStore.currentDiagram?.type],
-  () => {
-    clearFlowHighlights()
-  },
-)
 
 // ==============================================
 // 4. 面板尺寸变量（拖拽时动态修改）
@@ -131,15 +68,19 @@ const sourcePanelWidth = ref(200)
 const aiPanelWidth = ref(200)
 const chatPanelHeight = ref(350)      
 const progressPanelHeight = ref(300 )  
+const rightPanelWidth = ref(300)
 
 // ==============================================                         
 // 5. 面板显示/隐藏控制变量  
 // ==============================================
 const leftPanelVisible = ref(true)
 const bottomPanelVisible = ref(true)
-const sourcePanelVisible = ref(true)
-const aiPanelVisible = ref(true)
 const noticeVisible = ref(true)
+const rightPanelVisible = ref(true)
+
+// 右侧 Tab：目前只有「源码」和「AI指令」两个
+type RightTab = 'source' | 'qa' | 'history' | 'ai'
+const activeTab = ref<RightTab>('source')
 
 // ==============================================
 // 6. 拖拽状态变量
@@ -212,6 +153,9 @@ async function bootstrap() {
   try {
     infoMessage.value = '正在加载项目…'
     await projectStore.fetchProjects()
+    await analysisStore.fetchFunctions(targetProjectId)
+    await diagramStore.fetchHistory(targetProjectId)
+
     if (sequence !== projectLoadSequence || projectId.value !== targetProjectId) return
     await projectStore.selectProject(targetProjectId)
     if (sequence !== projectLoadSequence) return
@@ -241,6 +185,8 @@ async function handleProjectChange(newProjectId: string) {
   selectedPaths.value = []
   try {
     await projectStore.selectProject(newProjectId)
+    await analysisStore.fetchFunctions(newProjectId)
+    await diagramStore.fetchHistory(newProjectId)
     if (sequence !== projectLoadSequence) return
     await diagramStore.fetchDiagram(newProjectId)
     if (sequence !== projectLoadSequence) return
@@ -315,56 +261,12 @@ async function handleSave() {
 // ==============================================
 // 11. 导出功能
 // ==============================================
-const exportTargetLabel = computed(() => {
-  const diagram = diagramStore.selectedHistoryEntry || diagramStore.currentDiagram
-  if (!diagram) return ''
-  return `图 #${diagram.id} · v${diagram.version}`
-})
-
-const DIAGRAM_TYPE_LABELS: Record<string, string> = {
-  flowchart: '流程图',
-  sequenceDiagram: '时序图',
-  stateDiagram: '状态图',
-  classDiagram: '架构类图',
-}
-function handleHistorySelect(event: Event): void {
-  const key = (event.target as HTMLSelectElement).value
-  if (!key) return
-  if (diagramStore.dirty) {
-    infoMessage.value = '当前有未保存修改，已切换并加载所选历史版本。'
-  }
-  const switched = diagramStore.selectHistoryVersion(key)
-  if (switched) {
-    clearFlowHighlights()
-    renderRequestKey.value += 1
-    const target = diagramStore.selectedHistoryEntry
-    if (target) {
-      infoMessage.value = diagramStore.isViewingHistory
-        ? `已切换到历史版本：图 #${target.id} v${target.version}（导出将严格对应此版本）`
-        : `已切换到最新版本：图 #${target.id} v${target.version}`
-    }
-  }
-}
-
 async function handleExport(type: ExportType) {
   try {
-    const targetDiagram = diagramStore.selectedHistoryEntry || diagramStore.currentDiagram
-    const rawTitle = targetDiagram?.title || 'diagram'
-    const safeTitle = rawTitle.replace(/[\\/:*?"<>|]/g, '_')
-    const versionSuffix = targetDiagram ? `_id${targetDiagram.id}_v${targetDiagram.version}` : ''
-    const fileBaseName = `${safeTitle}${versionSuffix}`
-
+    const title = diagramStore.currentDiagram?.title || 'diagram'
     if (type === 'markdown') {
-      const markdownSource =
-        diagramStore.isViewingHistory && !diagramStore.dirty && targetDiagram
-          ? targetDiagram.mermaidCode
-          : diagramStore.editorContent
-      if (diagramStore.isViewingHistory && targetDiagram && markdownSource !== targetDiagram.mermaidCode) {
-        infoMessage.value = '当前编辑区与选中的历史版本不一致，请先确认后再导出。'
-        return
-      }
-      downloadText(`\`\`\`mermaid\n${markdownSource}\n\`\`\``, `${fileBaseName}.md`, 'text/markdown')
-      infoMessage.value = `${fileBaseName}.md 导出成功。`
+      downloadText(`\`\`\`mermaid\n${diagramStore.editorContent}\n\`\`\``, `${title}.md`, 'text/markdown')
+      infoMessage.value = 'MARKDOWN 导出成功。'
       return
     }
 
@@ -375,19 +277,14 @@ async function handleExport(type: ExportType) {
       return
     }
 
-    if (diagramStore.isViewingHistory && targetDiagram && certificate.code !== targetDiagram.mermaidCode) {
-      infoMessage.value = '当前画布内容与选中的历史版本不一致，已阻止误导出。'
-      return
-    }
-
     if (type === 'svg') {
-      downloadText(new XMLSerializer().serializeToString(svg), `${fileBaseName}.svg`, 'image/svg+xml')
+      downloadText(new XMLSerializer().serializeToString(svg), `${title}.svg`, 'image/svg+xml')
     } else if (type === 'png') {
-      await downloadSvgAsPng(svg, `${fileBaseName}.png`)
+      await downloadSvgAsPng(svg, `${title}.png`)
     } else {
-      await downloadSvgAsPdf(svg, `${fileBaseName}.pdf`)
+      await downloadSvgAsPdf(svg, `${title}.pdf`)
     }
-    infoMessage.value = `${fileBaseName}.${type} 导出成功。`
+    infoMessage.value = `${type.toUpperCase()} 导出成功。`
   } catch (cause) {
     infoMessage.value = cause instanceof Error ? cause.message : '导出失败'
     diagramStore.error = infoMessage.value
@@ -490,6 +387,11 @@ function handleDrag(event: MouseEvent) {
         if (rect) bottomPanelHeight.value = Math.max(5, Math.min(400, rect.bottom - event.clientY))
         break
       }
+      case 'right': {
+        const rect = document.querySelector('.right-column')?.getBoundingClientRect()
+        if (rect) rightPanelWidth.value = Math.max(5, Math.min(600, rect.right - event.clientX))
+        break
+      }
       case 'source': {
         const rect = document.querySelector('.source-panel-wrapper')?.getBoundingClientRect()
         if (rect) {
@@ -532,27 +434,19 @@ function stopDrag() {
 // ==============================================
 const showWindowMenu = ref(false)
 
-function restorePanel(panel: 'left' | 'bottom' | 'source' | 'ai') {
-  switch (panel) {
-    case 'left':
-      leftPanelVisible.value = true
-      leftPanelWidth.value =250
-      break
-    case 'bottom':
-      bottomPanelVisible.value = true
-      bottomPanelHeight.value = 180
-      break
-    case 'source':
-      sourcePanelVisible.value = true
-      sourcePanelWidth.value = 200
-      break
-    case 'ai':
-      aiPanelVisible.value = true
-      aiPanelWidth.value = 200
-      break
+function restorePanel(panel: 'left' | 'bottom' | 'right') {
+  if (panel === 'left') {
+    leftPanelVisible.value = true
+    leftPanelWidth.value = 250
+  } else if (panel === 'bottom') {
+    bottomPanelVisible.value = true
+    bottomPanelHeight.value = 180
+  } else {
+    rightPanelVisible.value = true
   }
   showWindowMenu.value = false
 }
+
 
 // ==============================================
 // 19. 生命周期
@@ -600,6 +494,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="toolbar header-actions">
+        <FunctionSelector />
         <div class="window-dropdown">
           <button class="btn-secondary window-btn"  @click.stop="showWindowMenu = !showWindowMenu">
             窗口
@@ -607,37 +502,19 @@ onBeforeUnmount(() => {
           <div v-if="showWindowMenu" class="window-menu">
             <div class="menu-item" @click="restorePanel('left')">文件树</div>
             <div class="menu-item" @click="restorePanel('bottom')">Mermaid 源码</div>
-            <div class="menu-item" @click="restorePanel('source')">源码面板</div>
-            <div class="menu-item" @click="restorePanel('ai')">AI指令/任务进度</div>
+            <div class="menu-item" @click="restorePanel('right')">右侧面板</div>
           </div>
         </div>
 
         <button class="btn-secondary" @click="router.push('/projects')">项目列表</button>
         <button v-if="userStore.isAdmin" class="btn-secondary" @click="router.push('/admin')">管理员后台</button>
             <button class="btn-secondary" :disabled="syncPending || diagramStore.loading" @click="handleSync">同步代码</button>
-            <select
-       v-if="diagramStore.historyList.length > 0"
-       class="history-select"
-       :value="diagramStore.selectedHistoryKey"
-       @change="handleHistorySelect"
-     >
-       <option
-         v-for="(item, idx) in diagramStore.historyList"
-         :key="item.historyKey"
-         :value="item.historyKey"
-       >
-         {{ idx === 0 ? '最新' : '历史' }} · 图#{{ item.id }} v{{ item.version }} ({{ DIAGRAM_TYPE_LABELS[item.type] || item.type }})
-       </option>
-     </select>
         <button class="btn-primary" @click="exportVisible = true">导出</button>
         <button class="btn-secondary" @click="logout">退出</button>
       </div>
     </header>
 
     <div class="workspace-notices">
-    <div v-if="diagramStore.isViewingHistory && diagramStore.selectedHistoryEntry" class="page-card notice info">
-     当前正在查看历史版本：图 #{{ diagramStore.selectedHistoryEntry.id }} v{{ diagramStore.selectedHistoryEntry.version }}，点击“导出”将严格导出该版本（不误导出最新版）。
-   </div>
       <div v-if="noticeVisible && (currentProject?.status === 'outdated' || diagramStore.currentDiagram?.outdated)" class="page-card notice warning">
         <button class="workspace-notices-btn" @click="noticeVisible = false">×</button>
         当前图表已过期，建议重新生成 Mermaid 结果。
@@ -666,32 +543,13 @@ onBeforeUnmount(() => {
 
       <!-- 中间画布 + 底部编辑器 -->
       <div class="center-column">
-  <div v-if="diagramStore.currentDiagram?.type === 'flowchart' && availableFlowSteps.length > 0" class="page-card highlight-bar">
-          <span class="highlight-title">步骤高亮：</span>
-          <button
-            v-for="step in availableFlowSteps.slice(0, 6)"
-            :key="step.id"
-            class="btn-secondary step-chip"
-            :class="{ active: isStepHighlighted(step.id) }"
-            @click="toggleFlowStep(step)"
-          >
-            {{ step.label }}
-          </button>
-          <button class="btn-secondary step-chip" @click="demoUncertainHighlight">测试未知关联</button>
-          <button class="btn-secondary step-chip" :disabled="highlightedSteps.length === 0" @click="clearFlowHighlights">清除高亮</button>
-          <span v-if="highlightSummary" class="highlight-summary">{{ highlightSummary }}</span>
-        </div>
-
         <div class="canvas-area">
-          <MermaidCanvas
+  <MermaidCanvas
             ref="canvasRef"
             :code="diagramStore.editorContent"
             :loading="diagramStore.loading"
             :render-request-key="renderRequestKey"
-            :diagram-type="diagramStore.currentDiagram?.type"
-            :highlighted-steps="highlightedSteps"
-            @object-click="diagramStore.selectObject"
-            @highlight-applied="handleHighlightApplied"
+            @node-click="diagramStore.selectNode"
             @pending="handleRenderPending"
             @render-error="handleRenderError"
             @rendered="handleRenderSuccess"
@@ -708,7 +566,6 @@ onBeforeUnmount(() => {
               </div>
               <div class="toolbar">
                 <button class="panel-toggle" @click="bottomPanelVisible = false">×</button>
-                <button class="btn-secondary" @click="canvasRef?.rerender()">重绘</button>
                 <button class="btn-primary" :disabled="!diagramStore.currentDiagram || renderFailed || diagramStore.loading || !renderCertificate || renderCertificate.code !== diagramStore.editorContent" @click="handleSave">保存</button>
               </div>
             </div>
@@ -717,51 +574,54 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- 右侧面板 -->
-      <div v-if="sourcePanelVisible || aiPanelVisible" class="right-column" >
+
+
+      <!-- 右侧面板（Tab 切换） -->
+      <div v-if="rightPanelVisible" class="right-column" :style="{ width: rightPanelWidth + 'px' }">
+        <div class="resizer resizer-left" :class="{ active: dragType === 'right' }" @mousedown="startDrag('right', $event)"></div>
         <div class="right-panel-container">
-          <div v-if="sourcePanelVisible" class="source-panel-wrapper" :style="{ width: sourcePanelWidth + 'px' }">
-            <div class="panel-header">
-              <span class="panel-title">源码</span>
-              <button class="panel-toggle" @click="sourcePanelVisible = false">×</button>
-            </div>
-            <SourcePanel
-  :selected-label="diagramStore.selectedNode"
-  :source="diagramStore.selectedSource"
-  :edited="diagramStore.dirty || diagramStore.generationMetadata?.generationMode === 'edited'"
-/>
-            <div v-if="aiPanelVisible" class="resizer resizer-left" :class="{ active: dragType === 'source' }" @mousedown="startDrag('source', $event)" ></div>
+          <div class="right-tabs">
+            <button class="right-tab" :class="{ active: activeTab === 'source' }" @click="activeTab = 'source'">源码</button>
+            <button class="right-tab" :class="{ active: activeTab === 'qa' }" @click="activeTab = 'qa'">问答</button>
+            <button class="right-tab" :class="{ active: activeTab === 'history' }" @click="activeTab = 'history'">历史图</button>
+            <button class="right-tab" :class="{ active: activeTab === 'ai' }" @click="activeTab = 'ai'">绘图指令</button>
+            <button class="right-tabs-close" @click="rightPanelVisible = false">×</button>
           </div>
 
-          <div v-if="aiPanelVisible" class="ai-panel-wrapper" :style="{ width: aiPanelWidth + 'px' }" >
-            <div class="panel-header">
-              <span class="panel-title">AI指令</span>
-              <button class="panel-toggle" @click="aiPanelVisible = false">×</button>
+          <div class="right-tab-content">
+            <!-- 源码 Tab -->
+            <div v-if="activeTab === 'source'" class="source-panel-wrapper">
+              <SourcePanel :selected-label="diagramStore.selectedNode" :source="diagramStore.selectedSource" />
             </div>
-            <!-- ChatPanel 区域 -->
-            <div class="chat-panel-wrapper" :style="{ height: `${chatPanelHeight}px` }">
-              <ChatPanel :pending="diagramStore.loading" :selected-count="selectedPaths.length" @generate="handleGenerate" />
+            <!-- 问答 Tab -->
+            <div v-else-if="activeTab === 'qa'" class="qa-panel-wrapper">
+              <QaPanel :project-id="projectId" />
             </div>
-            <!-- ProgressBar 区域 -->
-            <div class="progress-panel-wrapper" :style="{ height: `${progressPanelHeight}px` }">
-              <ProgressBar :task="taskStore.currentTask" :history="taskStore.taskHistory" :socket-status="taskStore.socketStatus" />
+            <!-- 历史 Tab -->
+            <div v-else-if="activeTab === 'history'" class="history-panel-wrapper">
+              <HistoryPanel :project-id="projectId" />
             </div>
-            <div class="resizer resizer-left"  :class="{ active: dragType === 'ai' }" @mousedown="startDrag('ai', $event)"></div>
+            <!-- AI指令 Tab -->
+            <div v-else class="ai-panel-wrapper">
+              <div class="chat-panel-wrapper" :style="{ height: `${chatPanelHeight}px` }">
+                <ChatPanel :pending="diagramStore.loading" :selected-count="selectedPaths.length" @generate="handleGenerate" />
+              </div>
+              <div class="progress-panel-wrapper" :style="{ height: `${progressPanelHeight}px` }">
+                <ProgressBar :task="taskStore.currentTask" :history="taskStore.taskHistory" :socket-status="taskStore.socketStatus" />
+              </div>
+            </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- 导出弹窗 -->
+ <!-- 导出弹窗 -->
     <ExportDialog
-   :visible="exportVisible"
-   :image-export-disabled="renderFailed || !diagramStore.editorContent.trim()"
-   :target-title="diagramStore.currentDiagram?.title"
-   :target-version-label="exportTargetLabel"
-   :is-history-version="diagramStore.isViewingHistory"
-   @close="exportVisible = false"
-   @export="handleExport"
- />
+      :visible="exportVisible"
+      :image-export-disabled="renderFailed || !diagramStore.editorContent.trim()"
+      @close="exportVisible = false"
+      @export="handleExport"
+    />
   </main>
 </template>
 <style scoped>
@@ -865,7 +725,7 @@ onBeforeUnmount(() => {
   position: relative; /* 相对定位，用于内部绝对定位元素 */
   flex-shrink: 0; /* 不允许宽度被压缩 */
   background: var(--bg-elevated); /* 背景色 */
-  border: 1px solid var(--border-color); /* 边框样式 */
+  border: 1px solid var(--border); /* 边框样式 */
   border-radius: 4px; /* 圆角 */
   overflow: hidden; /* 隐藏超出容器的内容 */
   min-height: 0; /* 解决flex溢出问题 */
@@ -888,7 +748,7 @@ onBeforeUnmount(() => {
   flex: 1 1 0; /* 可伸缩，占满剩余空间 */
   position: relative; /* 相对定位 */
   background: var(--bg-elevated); /* 背景色 */
-  border: 1px solid var(--border-color); /* 边框 */
+  border: 1px solid var(--border); /* 边框 */
   border-radius: 4px; /* 圆角 */
   overflow: hidden; /* 隐藏溢出 */
   min-height: 0; /* 解决flex溢出 */
@@ -914,18 +774,78 @@ onBeforeUnmount(() => {
 /* 右侧面板内部容器 */
 .right-panel-container {
   display: flex; /* 弹性布局 */
-  flex-direction: row; /* 水平排列 */
-  gap: 4px; /* 子元素间距 */
+  flex-direction: column; /* 垂直排列 */
+  gap: 0; /* 子元素间距 */
   height: 100%; /* 占满父容器高度 */
   min-height: 0; /* 解决flex溢出 */
   flex: 1; /* 占满剩余空间 */
 }
 
-/* 资源面板 + AI面板外层公共容器 */
+/* 右侧 Tab 栏 */
+.right-tabs {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.right-tab {
+
+  padding: 4px 10px;
+  font-size: 12px;
+  border: 1px solid var(--border);  /* 加：默认灰边框 */
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  border-radius: 3px;
+  
+}
+.right-tab:hover {
+  border-color: var(--border-strong); /* 加：悬停边框加深 */
+}
+
+.right-tab.active {
+  border-color: var(--primary);       /* 加：选中边框主色（蓝） */
+  background: var(--bg-hover);        /* 保留：选中浅背景 */
+  color: var(--text-primary);
+}
+
+.right-tabs-close {
+  margin-left: auto;
+  width: 20px;
+  height: 20px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  border-radius: 2px;
+}
+
+.right-tabs-close:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* 右侧 Tab 内容区 */
+.right-tab-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+
+/* 资源面板 + AI面板 + 问答面板外层公共容器 */
 .source-panel-wrapper,
-.ai-panel-wrapper {
+.ai-panel-wrapper,
+.qa-panel-wrapper,
+.history-panel-wrapper {
   position: relative; /* 相对定位 */
-  flex: none; /* 固定尺寸，不自动伸缩 */
+  flex: 1; /* 固定尺寸，不自动伸缩 */
   height: 100%; /* 占满父容器高度 */
 }
 
@@ -1014,7 +934,7 @@ onBeforeUnmount(() => {
   justify-content: space-between; /* 左右两端对齐 */
   padding: 4px 6px; /* 内边距 */
   background: var(--bg-elevated); /* 背景色 */
-  border-bottom: 1px solid var(--border-color); /* 底部边框 */
+  border-bottom: 1px solid var(--border); /* 底部边框 */
   min-height: 24px; /* 最小高度 */
 }
 
@@ -1128,7 +1048,7 @@ onBeforeUnmount(() => {
   left: 0; /* 贴紧左侧 */
   margin-top: 2px; /* 上边距 */
   background: var(--bg-elevated); /* 背景色 */
-  border: 1px solid var(--border-color); /* 边框 */
+  border: 1px solid var(--border); /* 边框 */
   border-radius: 4px; /* 圆角 */
   box-shadow: var(--shadow-dropdown); /* 阴影 */
   z-index: 100; /* 最高层级 */
@@ -1168,6 +1088,7 @@ onBeforeUnmount(() => {
   .left-column,
   .right-column {
     width: 100% !important; /* 左右面板宽度铺满屏幕 */
+    width: 340px;
   }
   .center-column {
     min-height: 360px; /* 中间区域最小高度 */
@@ -1175,6 +1096,7 @@ onBeforeUnmount(() => {
   .resizer {
     display: none; /* 隐藏拖拽手柄 */
   }
+
 }
 
 /* 屏幕宽度 ≤960px 时（手机横屏/小平板） */
@@ -1183,43 +1105,5 @@ onBeforeUnmount(() => {
     flex-direction: column; /* 头部改为垂直排列 */
     align-items: stretch; /* 宽度拉伸铺满 */
   }
-}
-.highlight-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
-  margin-bottom: 4px;
-  font-size: 11px;
-}
-
-.highlight-title {
-  font-weight: 600;
-  color: var(--muted);
-}
-
-.step-chip {
-  padding: 2px 6px;
-  font-size: 11px;
-}
-
-.step-chip.active {
-  background: #fff3cd;
-  border-color: #d97706;
-  color: #92400e;
-  font-weight: 600;
-}
-
-.highlight-summary {
-  color: #b45309;
-  font-size: 11px;
-  margin-left: 4px;
-}
-.history-select {
-  max-width: 160px;
-  height: 26px;
-  font-size: 11px;
-  padding: 0 4px;
 }
 </style>

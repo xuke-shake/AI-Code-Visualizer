@@ -264,7 +264,6 @@ onMounted(async () => {
       </div>
       <div class="toolbar">
         <button v-if="userStore.isAdmin" class="btn-secondary" @click="router.push('/admin')">管理员后台</button>
-        <button class="btn-secondary" @click="router.push('/tasks')">任务中心</button>
         <button class="btn-primary" @click="openCreateDialog">新建项目</button>
         <button class="btn-secondary" @click="logout">退出</button>
       </div>

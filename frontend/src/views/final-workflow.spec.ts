@@ -21,6 +21,7 @@ vi.mock('@/api/diagram', () => diagramApi)
 vi.mock('@/api/http', () => ({ setAuthInvalidationHandler: vi.fn(), requestData: vi.fn() }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: { projectId: '1' } }), useRouter: () => navigation }))
 vi.mock('@/utils/download', () => ({ downloadSvgAsPdf: vi.fn(), downloadSvgAsPng: vi.fn(), downloadText: vi.fn() }))
+vi.mock('@/utils/config', () => ({ API_BASE_URL: '', DEV_BACKEND_URL: 'http://127.0.0.1:8000', WS_BASE_URL: 'ws://127.0.0.1:8000/ws', ENABLE_MOCK: false, OPERATION_TIMEOUT_MS: 180000 }))
 
 const project = { id: '1', name: 'Project 1', fileCount: 1, sourceType: 'zip', status: 'ready', diagramCount: 1, createdAt: '', updatedAt: '' }
 const original = {
@@ -69,6 +70,8 @@ describe('review: visible workflow evidence', () => {
     projectApi.fetchTaskApi.mockResolvedValue({ id: 7, project_id: 1, task_type: 'sync', status: 'failed', progress: 100, message: 'ZIP 文件不存在', created_at: '' })
     const wrapper = workspace()
     await flushPromises()
+    await wrapper.findAll('button').find((button) => button.text() === '绘图指令')!.trigger('click')
+    await flushPromises()
     await wrapper.findAll('button').find((button) => button.text() === '同步代码')!.trigger('click')
     await flushPromises()
     expect(useProjectStore().currentProject?.status).toBe('error')
@@ -82,6 +85,8 @@ describe('review: visible workflow evidence', () => {
     diagramApi.generateDiagramApi.mockResolvedValue({ ...original, id: 'd2', analysisTaskId: 8, mermaidCode: 'flowchart TD\nA-->Generated' })
     projectApi.fetchTaskApi.mockResolvedValue({ id: 8, project_id: 1, task_type: 'diagram', status: 'success', progress: 100, message: '图表生成成功', created_at: '' })
     const wrapper = workspace()
+    await flushPromises()
+    await wrapper.findAll('button').find((button) => button.text() === '绘图指令')!.trigger('click')
     await flushPromises()
     await wrapper.findAll('button').find((button) => button.text() === '生成图表')!.trigger('click')
     await flushPromises()
@@ -106,7 +111,7 @@ describe('review: visible workflow evidence', () => {
     expect(tasks.taskHistory).toEqual([])
   })
 
-  it('C18: save and redraw display edited provenance', async () => {
+  it('C18: save displays edited provenance', async () => {
     const saved = { ...original, mermaidCode: 'flowchart TD\nA-->Edited', version: 2, generationMetadata: { generationMode: 'edited', qualityStatus: null, reason: '编辑后的图表' } }
     diagramApi.saveDiagramApi.mockResolvedValue(saved)
     const wrapper = workspace()
@@ -116,11 +121,8 @@ describe('review: visible workflow evidence', () => {
     await wrapper.findAll('button').find((button) => button.text() === '保存')!.trigger('click')
     await flushPromises()
     expect(wrapper.get('.notice.info').text()).toContain('编辑后的图表')
-    await wrapper.findAll('button').find((button) => button.text() === '重绘')!.trigger('click')
-    await flushPromises()
     expect(useDiagramStore().currentDiagram?.generationMetadata?.generationMode).toBe('edited')
     expect(useDiagramStore().generationMetadata?.generationMode).toBe('edited')
-    expect(wrapper.get('.notice.info').text()).toContain('编辑后的图表')
   })
 
   it('C17: parsing permits only one pending request', async () => {
@@ -170,6 +172,8 @@ describe('review: visible workflow evidence', () => {
     diagramApi.generateDiagramApi.mockRejectedValue(Object.assign(new Error('服务器内部错误'), { taskId: 9 }))
     projectApi.fetchTaskApi.mockResolvedValue({ id: 9, project_id: 1, task_type: 'diagram', status: 'failed', progress: 100, message: '图表生成失败', created_at: '' })
     const wrapper = workspace()
+    await flushPromises()
+    await wrapper.findAll('button').find((button) => button.text() === '绘图指令')!.trigger('click')
     await flushPromises()
     await wrapper.findAll('button').find((button) => button.text() === '生成图表')!.trigger('click')
     await flushPromises()

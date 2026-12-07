@@ -42,6 +42,7 @@ const tasks: TaskProgressEvent[] = []
 const projectOwners = new Map<string, string>()
 const projectTrees = new Map<string, FileTreeNode[]>()
 const projectDiagrams = new Map<string, DiagramDetail>()
+const projectDiagramHistory = new Map<string, DiagramDetail[]>()
 const uploads = new Map<number, { filename: string; sizeBytes: number }>()
 let nextEntityId = 100
 
@@ -93,6 +94,48 @@ function buildFileTree(): FileTreeNode[] {
     { id: uid('file'), name: 'README.md', path: 'README.md', type: 'file' },
   ]
 }
+function buildFunctions() {
+  return [
+    { id: 1, name: 'login', file_path: 'auth.py', start_line: 1 },
+    { id: 2, name: 'check_password', file_path: 'auth.py', start_line: 5 },
+    { id: 3, name: 'create_session', file_path: 'auth.py', start_line: 9 },
+    { id: 4, name: 'login', file_path: 'admin.py', start_line: 1 },
+  ]
+}
+
+function buildAnswer(question: string) {
+  // 演示「证据不足」：问题含关键词时返回空证据，前端据此展示提示
+  if (question.includes('证据不足')) {
+    return {
+      question,
+      answer: '未能从源码中定位到相关代码依据，请尝试更具体地描述问题，或更换分析对象。',
+      evidences: [],
+    }
+  }
+
+  return {
+    question,
+    answer: `针对「${question}」：当前函数负责登录校验流程，先调用 check_password 校验密码，再调用 create_session 创建会话。`,
+    evidences: [
+      {
+        file_path: 'auth.py',
+        start_line: 1,
+        end_line: 12,
+        code: `def login(username: str, password: str):\n    if not check_password(username, password):\n        raise ValueError("密码错误")\n    return create_session(username)`,
+      },
+      {
+        file_path: 'auth.py',
+        start_line: 5,
+        end_line: 9,
+        code: `def check_password(username: str, password: str) -> bool:\n    # 校验用户密码\n    return True`,
+      },
+    ],
+  }
+}
+
+
+
+
 
 function buildSourceMap(projectName: string, type: DiagramType): DiagramDetail['sourceMap'] {
   if (type === 'sequenceDiagram') {
@@ -184,6 +227,14 @@ function buildSourceMap(projectName: string, type: DiagramType): DiagramDetail['
       endLine: 24,
       code: `<script setup lang="ts">\n// 支持导出 SVG、PNG、PDF 和 Markdown\n</script>`,
     },
+    管理员后台: {
+      filePath: null,
+      startLine: null,
+      endLine: null,
+      code: '',
+      unresolved: true,
+      reason: '「管理员后台」是模型生成的关系节点，未在源码中找到对应符号，无法定位',
+    },
   }
 }
 
@@ -260,6 +311,36 @@ function buildMermaid(type: DiagramType, projectName: string, instruction: strin
   }
 }
 
+// 每个项目、每种图类型的递增序号（同类图从 1 开始）
+const diagramSeq = new Map<string, number>()
+
+function nextDiagramSeq(projectId: string, type: DiagramType): number {
+  const key = `${projectId}:${type}`
+  const next = (diagramSeq.get(key) ?? 0) + 1
+  diagramSeq.set(key, next)
+  return next
+}
+
+function buildDiagram(
+  projectId: string,
+  type: DiagramType,
+  projectName: string,
+  instruction: string,
+  options?: { id?: string; version?: number; outdated?: boolean },
+): DiagramDetail {
+  const built = buildMermaid(type, projectName, instruction)
+  return {
+    id: options?.id ?? entityId(),
+    projectId,
+    type,
+    version: options?.version ?? 1,
+    outdated: options?.outdated ?? false,
+    updatedAt: now(),
+    ...built,
+    title: `${built.title} #${nextDiagramSeq(projectId, type)}`,
+  }
+}
+
 function seedData(): void {
   if (projects.length) return
 
@@ -278,15 +359,12 @@ function seedData(): void {
   projects.push(project)
   projectOwners.set(project.id, '1')
   projectTrees.set(project.id, buildFileTree())
-  projectDiagrams.set(project.id, {
-    id: '20',
-    projectId: project.id,
-    type: 'flowchart',
-    version: 1,
-    outdated: false,
-    updatedAt: now(),
-    ...buildMermaid('flowchart', project.name, '演示流程'),
-  })
+  const historyFlow = buildDiagram(project.id, 'flowchart', project.name, '登录流程', { id: '22', outdated: true })
+  const historySequence = buildDiagram(project.id, 'sequenceDiagram', project.name, '登录时序', { id: '21', version: 2 })
+  const currentDiagram = buildDiagram(project.id, 'flowchart', project.name, '演示流程', { id: '20' })
+
+  projectDiagrams.set(project.id, currentDiagram)
+  projectDiagramHistory.set(project.id, [historySequence, historyFlow, currentDiagram])
 }
 
 function emitTask(payload: TaskProgressEvent): void {
@@ -401,11 +479,18 @@ function toBackendDiagram(diagram: DiagramDetail): Record<string, unknown> {
       start_line: value.startLine,
       end_line: value.endLine,
       code: value.code,
+      unresolved: value.unresolved,
+      reason: value.reason,
     }])),
     version: diagram.version,
     is_outdated: diagram.outdated,
     created_at: diagram.updatedAt,
   }
+}
+
+function upsertHistory(projectId: string, diagram: DiagramDetail): void {
+  const list = projectDiagramHistory.get(projectId) ?? []
+  projectDiagramHistory.set(projectId, [diagram, ...list.filter((item) => item.id !== diagram.id)])
 }
 
 async function handleAuth(config: AxiosRequestConfig): Promise<AxiosResponse<ApiResponse<any>>> {
@@ -504,15 +589,9 @@ async function handleProjects(config: AxiosRequestConfig): Promise<AxiosResponse
     projects.unshift(project)
     projectOwners.set(project.id, user?.id ?? '1')
     projectTrees.set(project.id, buildFileTree())
-    projectDiagrams.set(project.id, {
-      id: entityId(),
-      projectId: project.id,
-      type: 'flowchart',
-      version: 1,
-      outdated: false,
-      updatedAt: now(),
-      ...buildMermaid('flowchart', payload.name, '初始化流程'),
-    })
+    const newDiagram = buildDiagram(project.id, 'flowchart', payload.name, '初始化流程')
+    projectDiagrams.set(project.id, newDiagram)
+    upsertHistory(project.id, newDiagram)
     return createResponse({ project: toBackendProject(project), task_id: null }, '项目创建成功')
   }
 
@@ -536,6 +615,7 @@ async function handleProjects(config: AxiosRequestConfig): Promise<AxiosResponse
       projectOwners.delete(projectId)
       projectTrees.delete(projectId)
       projectDiagrams.delete(projectId)
+      projectDiagramHistory.delete(projectId)
     }
     return createResponse({ deleted: true }, '项目已删除')
   }
@@ -606,16 +686,9 @@ async function handleDiagram(config: AxiosRequestConfig): Promise<AxiosResponse<
     let taskId = ''
     await new Promise<void>((resolve) => {
       taskId = simulateTask(projectId, 'diagram', () => {
-      const built = buildMermaid(payload.type, project.name, payload.instruction)
-      projectDiagrams.set(projectId, {
-        id: entityId(),
-        projectId,
-        type: payload.type,
-        version: 1,
-        outdated: false,
-        updatedAt: now(),
-        ...built,
-      })
+      const newDiagram = buildDiagram(projectId, payload.type, project.name, payload.instruction)
+      projectDiagrams.set(projectId, newDiagram)
+      upsertHistory(projectId, newDiagram)
       project.diagramCount = 1
       project.status = 'ready'
       project.updatedAt = now()
@@ -627,9 +700,20 @@ async function handleDiagram(config: AxiosRequestConfig): Promise<AxiosResponse<
   }
 
   if (method === 'get' && diagramId) {
-    const diagram = [...projectDiagrams.values()].find((item) => item.id === diagramId || item.id.replace(/\D/g, '') === diagramId)
+    const diagram = [...projectDiagrams.values(), ...Array.from(projectDiagramHistory.values()).flat()].find((item) => item.id === diagramId || item.id.replace(/\D/g, '') === diagramId)
     if (!diagram) throw new Error('图表不存在')
     return createResponse(toBackendDiagram(diagram))
+  }
+
+  if (method === 'delete' && diagramId) {
+    const diagram = [...projectDiagrams.values(), ...Array.from(projectDiagramHistory.values()).flat()].find((item) => item.id === diagramId || item.id.replace(/\D/g, '') === diagramId)
+    if (!diagram) throw new Error('图表不存在')
+    if (projectDiagrams.get(diagram.projectId)?.id === diagram.id) {
+      projectDiagrams.delete(diagram.projectId)
+    }
+    const list = projectDiagramHistory.get(diagram.projectId) ?? []
+    projectDiagramHistory.set(diagram.projectId, list.filter((item) => item.id !== diagram.id))
+    return createResponse({ deleted: true }, '图表删除成功')
   }
 
   if (method === 'get' && config.url?.endsWith('/diagram') && projectId) {
@@ -639,13 +723,17 @@ async function handleDiagram(config: AxiosRequestConfig): Promise<AxiosResponse<
 
   if (method === 'patch' && diagramId) {
     const payload = parseBody<Record<string, any>>(config)
-    const diagram = [...projectDiagrams.values()].find((item) => item.id === diagramId || item.id.replace(/\D/g, '') === diagramId)
+    const diagram = [...projectDiagrams.values(), ...Array.from(projectDiagramHistory.values()).flat()].find((item) => item.id === diagramId || item.id.replace(/\D/g, '') === diagramId)
     if (!diagram) throw new Error('图表不存在')
-    diagram.mermaidCode = payload.mermaid_code ?? diagram.mermaidCode
+    const nextMermaid = payload.mermaid_code ?? diagram.mermaidCode
+    if (nextMermaid !== diagram.mermaidCode) {
+      diagram.version += 1
+    }
+    diagram.mermaidCode = nextMermaid
     diagram.title = payload.title ?? diagram.title
     diagram.outdated = false
-    diagram.version += 1
     diagram.updatedAt = now()
+    upsertHistory(diagram.projectId, diagram)
     return createResponse(toBackendDiagram(diagram), '图表保存成功')
   }
 
@@ -691,6 +779,7 @@ async function handleAdmin(config: AxiosRequestConfig): Promise<AxiosResponse<Ap
     return createResponse({ items: tasks.map((task) => ({ id: Number(task.taskId), project_id: Number(task.projectId), user_id: 1, task_type: task.type, status: task.status === 'error' ? 'failed' : task.status, progress: task.progress, message: task.message, result_json: null, created_at: task.updatedAt, finished_at: task.status === 'success' ? task.updatedAt : null })), total: tasks.length, page: 1, page_size: tasks.length || 1 })
   }
 
+
   throw new Error('未找到管理员接口')
 }
 
@@ -702,6 +791,22 @@ export const mockAdapter: AxiosAdapter = async (config) => {
   try {
     if (config.url?.startsWith('/api/auth/')) {
       return await handleAuth(config)
+    }
+    if (config.url?.includes('/functions')) {
+      return createResponse(buildFunctions())
+    }
+    if (config.url?.includes('/ask')) {
+      const body = parseBody<{ question?: string }>(config)
+      const question = body.question ?? '请说明该函数的作用'
+      // 演示「请求失败」：问题含关键词时抛错，由外层 catch 返回业务失败
+      if (question.includes('失败')) {
+        throw new Error('问答服务暂时不可用，请稍后重试')
+      }
+      return createResponse(buildAnswer(question))
+    }
+    if (config.url?.match(/\/api\/projects\/[^/]+\/diagrams$/)) {
+      const projectId = config.url?.match(/\/api\/projects\/([^/]+)/)?.[1]
+      return createResponse((projectDiagramHistory.get(projectId ?? '') ?? []).map(toBackendDiagram))
     }
     if (config.url?.includes('/analysis') || config.url?.includes('/diagram')) {
       return await handleDiagram(config)

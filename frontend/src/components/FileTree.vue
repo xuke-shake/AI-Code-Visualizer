@@ -59,7 +59,7 @@ function clearAll(): void {
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr);
   gap: 4px;
-  background: var(--bg-sidebar);
+  background: var(--panel);
 }
 
 .tree-header p {

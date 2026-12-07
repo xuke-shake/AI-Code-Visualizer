@@ -84,14 +84,22 @@ function submit(): void {
   grid-template-columns: 1fr 70px;
   gap: 4px;
 }
-/* 让下拉框和按钮变紧凑 */
-.chat-actions select,
+/* 让按钮变紧凑 */
 .chat-actions button {
   padding: 4px 8px;       /* 上下左右内边距缩小 */
   font-size: 12px;         /* 字体缩小 */
   height: 28px;            /* 整体高度缩小 */
   border-radius: 3px;     /* 圆角也缩小，更精致 */
 }
+
+/* 让下拉框也变紧凑 */
+.chat-actions select{
+    padding: 4px 8px;       /* 上下左右内边距缩小 */
+    font-size: 12px;         /* 字体缩小 */         
+    height: 28px;            /* 整体高度缩小 */     
+    border-radius: 3px;     /* 圆角也缩小，更精致 */
+    background: var(--panel); /* 背景色与按钮一致 */
+  }                                                 
 
 /* 如果你想让按钮更窄一点，也可以单独设置 */
 .chat-actions button {
@@ -103,6 +111,7 @@ textarea {
   flex: 1;
   min-height: 0;
   resize: none;
+  background: var(--panel);
 }
 .validation-message {
   margin: 0;

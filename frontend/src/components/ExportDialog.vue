@@ -4,9 +4,6 @@ import type { ExportType } from '@/types'
 defineProps<{
   visible: boolean
   imageExportDisabled?: boolean
-  targetTitle?: string
-  targetVersionLabel?: string
-  isHistoryVersion?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -22,17 +19,10 @@ const exportTypes: ExportType[] = ['svg', 'png', 'pdf', 'markdown']
     <section class="page-card dialog-panel">
       <div class="dialog-header app-panel-title">
         <div>
-          <h3 class="section-title">导出当前选中版本</h3>
+          <h3 class="section-title">导出与分享</h3>
           <p class="muted">SVG / PNG / PDF / Markdown</p>
         </div>
         <button class="btn-secondary" @click="emit('close')">关闭</button>
-      </div>
-
-      <div v-if="targetVersionLabel" class="export-target-info">
-        <span class="badge">{{ targetVersionLabel }}</span>
-        <span v-if="isHistoryVersion" class="badge warning">历史版本（不会误导出最新版）</span>
-        <span v-else class="badge">当前最新版</span>
-        <p v-if="targetTitle" class="muted">图表：{{ targetTitle }}</p>
       </div>
 
       <div class="export-grid">

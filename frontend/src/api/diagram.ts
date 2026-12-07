@@ -1,4 +1,4 @@
-﻿import type { DiagramDetail, DiagramType, ExportResult, GenerateDiagramPayload } from '@/types'
+﻿import type { DiagramDetail, DiagramHistoryItem, DiagramType, ExportResult, GenerateDiagramPayload } from '@/types'
 import type { GenerationMetadata } from '@/types'
 import { requestData } from './http'
 import { API_BASE_URL, OPERATION_TIMEOUT_MS } from '@/utils/config'
@@ -32,9 +32,6 @@ interface BackendDiagram {
 }
 
 interface BackendNodeSource {
-  node_id?: string | null
-  code_version?: string | null
-  object_type?: string | null
   file_id?: number | string | null
   symbol_id?: number | string | null
   file_hash?: string | null
@@ -77,9 +74,6 @@ function toDiagramDetail(data: BackendDiagram, generationMetadata?: GenerationMe
 
   Object.entries(data.node_mapping_json || {}).forEach(([label, value]) => {
     sourceMap[label] = {
-      nodeId: value.node_id ?? label,
-      codeVersion: value.code_version ?? value.file_hash ?? null,
-      objectType: value.object_type ?? null,
       fileId: value.file_id == null ? null : String(value.file_id),
       symbolId: value.symbol_id == null ? null : String(value.symbol_id),
       fileHash: value.file_hash ?? null,
@@ -175,6 +169,16 @@ export async function saveDiagramApi(
   return toDiagramDetail(data)
 }
 
+export async function renameDiagramApi(diagramId: string, title: string): Promise<DiagramDetail> {
+  const data = await requestData<BackendDiagram>({
+    url: `/api/diagrams/${diagramId}`,
+    method: 'patch',
+    data: { title },
+  })
+
+  return toDiagramDetail(data)
+}
+
 export async function exportDiagramApi(
   _projectId: string,
   diagramId: string,
@@ -215,4 +219,45 @@ export async function shareDiagramApi(
   return {
     shareUrl: `${API_BASE_URL}${data.share_url}`,
   }
+}
+
+interface BackendDiagramHistoryItem {
+  id: number
+  title: string
+  diagram_type: BackendDiagramType
+  version: number
+  is_outdated: boolean
+  created_at: string
+}
+
+export async function fetchDiagramHistoryApi(projectId: string): Promise<DiagramHistoryItem[]> {
+  const data = await requestData<BackendDiagramHistoryItem[]>({
+    url: `/api/projects/${projectId}/diagrams`,
+    method: 'get',
+  })
+
+  return (data ?? []).map((item) => ({
+    id: String(item.id),
+    title: item.title,
+    type: toFrontendDiagramType(item.diagram_type),
+    version: item.version,
+    outdated: item.is_outdated,
+    updatedAt: item.created_at,
+  }))
+}
+
+export async function fetchDiagramByIdApi(diagramId: string): Promise<DiagramDetail> {
+  const data = await requestData<BackendDiagram>({
+    url: `/api/diagrams/${diagramId}`,
+    method: 'get',
+  })
+
+  return toDiagramDetail(data)
+}
+
+export async function deleteDiagramApi(diagramId: string): Promise<void> {
+  await requestData<{ deleted: boolean }>({
+    url: `/api/diagrams/${diagramId}`,
+    method: 'delete',
+  })
 }

@@ -96,9 +96,6 @@ export interface FileTreeNode {
 }
 
 export interface DiagramNodeSource {
-  nodeId?: string | null
-  codeVersion?: string | null
-  objectType?: string | null
   fileId?: string | null
   symbolId?: string | null
   fileHash?: string | null
@@ -142,20 +139,6 @@ export interface TaskProgressEvent {
   updatedAt: string
 }
 
-export interface TaskItem {
-  id: number
-  projectId: number
-  taskType: string
-  status: string
-  stage: string
-  progress: number
-  message: string | null
-  resultJson: Record<string, unknown> | null
-  retryOf: number | null
-  createdAt: string
-  finishedAt: string | null
-}
-
 export interface ExportResult {
   fileName: string
   mimeType: string
@@ -176,4 +159,38 @@ export interface AdminOverview {
 export interface AdminUserItem extends UserProfile {
   lastActiveAt: string
   projectCount: number | null
+}
+
+// add ：可分析的函数（函数选择下拉用）
+export interface FunctionItem {
+  id: string
+  name: string       // 函数名
+  filePath: string   // 所在文件
+  startLine: number  // 起始行号
+}
+
+// add：问答返回的代码证据
+export interface QaEvidence {
+  filePath: string   // 证据所在文件
+  startLine: number  // 起始行
+  endLine: number    // 结束行
+  code: string       // 证据代码片段
+}
+
+// add：单轮问答结果
+export interface QaAnswer {
+  question: string
+  answer: string
+  evidences: QaEvidence[]
+}
+
+
+// add：历史图列表项（轻量，列表页只展示这些字段）
+export interface DiagramHistoryItem {
+  id: string
+  title: string
+  type: DiagramType
+  version: number
+  updatedAt: string
+  outdated: boolean
 }
