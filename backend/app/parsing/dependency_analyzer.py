@@ -1,5 +1,6 @@
 """Static imports at the ZIP logical root; uncertain runtime bindings stay unresolved."""
 import ast
+import builtins
 from pathlib import PurePosixPath
 
 from sqlalchemy.orm import Session
@@ -9,13 +10,13 @@ from app.models.dependency import Dependency
 from app.models.source_file import SourceFile
 from app.models.symbol import Symbol
 
+_BUILTIN_NAMES = set(dir(builtins))
+
 
 def extract_imports(db: Session, project_id: int, source_file_id: int, code: str,
                     known_files: dict[str, int] | None = None) -> list[int]:
-    try:
-        tree = ast.parse(code)
-    except SyntaxError:
-        return []
+    """提取 import 依赖；语法错误直接抛出 SyntaxError，由调用方记录失败。"""
+    tree = ast.parse(code)
     cache = known_files if known_files is not None else {}
     source = db.get(SourceFile, source_file_id)
     source_path = source.relative_path if source else ""
@@ -175,12 +176,21 @@ def _callee_name(func) -> str | None:
     return None
 
 
-def _owner_symbol(lineno: int, file_symbols: list[Symbol]) -> Symbol | None:
-    """把调用归属到行号区间覆盖它的函数/方法符号（区间互不重叠）。"""
-    for s in file_symbols:
-        if s.start_line is not None and s.end_line is not None and s.start_line <= lineno <= s.end_line:
-            return s
-    return None
+def _innermost_owner(lineno: int, func_nodes: list[ast.AST], symbol_by_end: dict[int, Symbol]) -> Symbol | None:
+    """返回最内层包裹该行的函数定义所对应的符号。
+
+    本期不支持嵌套函数分析：嵌套函数不是符号，其内部调用不应错误归属到外层函数，
+    因此当最内层函数定义无法匹配到符号（模块级或嵌套函数内）时返回 None，由调用方跳过。
+    """
+    innermost = None
+    for fn in func_nodes:
+        end = getattr(fn, "end_lineno", fn.lineno)
+        if fn.lineno <= lineno <= end:
+            if innermost is None or fn.lineno > innermost.lineno:
+                innermost = fn
+    if innermost is None:
+        return None
+    return symbol_by_end.get(getattr(innermost, "end_lineno", innermost.lineno))
 
 
 def _import_maps(tree) -> tuple[dict, dict]:
@@ -206,7 +216,7 @@ def _find_symbol(db: Session, project_id: int, file_id: int, name: str) -> Symbo
         db.query(Symbol)
         .filter_by(project_id=project_id, file_id=file_id)
         .filter((Symbol.qualified_name == name) | (Symbol.name == name))
-        .filter(Symbol.kind.in_(("function", "method")))
+        .filter(Symbol.kind.in_(("function", "method", "class")))
         .order_by(Symbol.start_line, Symbol.id)
         .first()
     )
@@ -226,9 +236,9 @@ def _resolve_callee(callee: str, owner: Symbol, source_path: str, db: Session, p
                 return sym.file_id, sym.id
         return None
 
-    # 同文件符号（函数名 / Class.method）
+    # 同文件符号（函数名 / Class.method / 类名）
     sym = same_file.get(callee)
-    if sym is not None and sym.kind in ("function", "method"):
+    if sym is not None and sym.kind in ("function", "method", "class"):
         return sym.file_id, sym.id
 
     # from ... import name 后直接调用 name()
@@ -252,20 +262,30 @@ def _resolve_callee(callee: str, owner: Symbol, source_path: str, db: Session, p
     return None
 
 
+def _is_builtin(callee: str) -> bool:
+    """内置函数/类型调用不记为项目内调用，也不标未知。"""
+    return callee.split(".")[0] in _BUILTIN_NAMES
+
+
 def extract_calls(db: Session, project_id: int, source_file_id: int, code: str,
                   known_files: dict[str, int] | None = None) -> list[int]:
     """识别函数/方法体内的函数调用，写入 calls 依赖边，返回依赖 ID 列表。
 
-    只记录能解析到项目内函数/方法符号的调用（内置函数与外部未解析调用忽略）。
+    每条调用记录：调用者（source_symbol_id）、被调用者（target_symbol_id）、调用点
+    行号（line_number）与源码片段（code_snippet）、代码版本（version=file_hash）。
+    无法解析目标的调用不再丢弃，记为 unknown（target 为空、confidence 低、
+    evidence 前缀 "unknown:"）。以下调用不记录：
+    - 内置函数/类型调用；
+    - 类实例化（目标是 class 符号，不属于函数调用）；
+    - 嵌套函数内部的调用（本期不支持嵌套函数分析，避免错误归属到外层函数）。
+    语法错误直接抛出 SyntaxError。
     """
-    try:
-        tree = ast.parse(code)
-    except SyntaxError:
-        return []
+    tree = ast.parse(code)
 
     cache = known_files if known_files is not None else {}
     source = db.get(SourceFile, source_file_id)
     source_path = source.relative_path if source else ""
+    version = source.file_hash if source else None
 
     file_symbols = (
         db.query(Symbol)
@@ -279,28 +299,44 @@ def extract_calls(db: Session, project_id: int, source_file_id: int, code: str,
     }
     from_imports, module_imports = _import_maps(tree)
 
+    # 本期不支持嵌套函数分析：只把调用归属到最内层「顶层函数/方法」符号，
+    # 嵌套函数内部的调用按无归属跳过，避免错误归属到外层函数。
+    func_nodes = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    symbol_by_end = {s.end_line: s for s in file_symbols if s.end_line is not None}
+    symbol_kind_cache: dict[int, str | None] = {}
+
+    def _kind(sym_id: int | None) -> str | None:
+        if sym_id is None:
+            return None
+        if sym_id not in symbol_kind_cache:
+            s = db.get(Symbol, sym_id)
+            symbol_kind_cache[sym_id] = s.kind if s is not None else None
+        return symbol_kind_cache[sym_id]
+
     ids: list[int] = []
-    seen: set[tuple[int | None, int | None]] = set()
+    seen: set[tuple] = set()
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
         callee = _callee_name(node.func)
-        if not callee:
+        if not callee or _is_builtin(callee):
             continue
-        owner = _owner_symbol(node.lineno, file_symbols)
+        owner = _innermost_owner(node.lineno, func_nodes, symbol_by_end)
         if owner is None:
             continue
         target = _resolve_callee(callee, owner, source_path, db, project_id, cache,
                                  same_file, from_imports, module_imports)
-        if target is None:
-            continue
-        target_file_id, target_symbol_id = target
-        if target_file_id is None and target_symbol_id is None:
-            continue
-        key = (owner.id, target_symbol_id, target_file_id)
+        target_file_id = target_symbol_id = None
+        if target is not None:
+            target_file_id, target_symbol_id = target
+        if _kind(target_symbol_id) == "class":
+            continue  # 类实例化不是函数调用，统一跳过
+        unresolved = target is None or (target_file_id is None and target_symbol_id is None)
+        key = (owner.id, target_symbol_id, target_file_id, callee, node.lineno)
         if key in seen:
             continue
         seen.add(key)
+        snippet = ast.get_source_segment(code, node)
         dep = Dependency(
             project_id=project_id,
             source_symbol_id=owner.id,
@@ -308,8 +344,11 @@ def extract_calls(db: Session, project_id: int, source_file_id: int, code: str,
             source_file_id=source_file_id,
             target_file_id=target_file_id,
             relation_type="calls",
-            confidence=90 if target_symbol_id is not None else 70,
-            evidence=f"{callee}()",
+            confidence=20 if unresolved else (90 if target_symbol_id is not None else 70),
+            evidence=f"unknown: {callee}()" if unresolved else f"{callee}()",
+            line_number=node.lineno,
+            code_snippet=" ".join(snippet.split()) if snippet else callee,
+            version=version,
         )
         db.add(dep)
         db.flush()

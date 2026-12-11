@@ -17,7 +17,9 @@ from app.services.project_service import ProjectService
 from app.services.task_service import TaskService
 from app.tasks.analysis_worker import submit_diagram_analysis
 from app.core.exceptions import AppException, ConflictException
+from app.models.dependency import Dependency
 from app.models.source_file import SourceFile
+from app.models.symbol import Symbol
 from sqlalchemy import select
 
 
@@ -134,3 +136,76 @@ def create_analysis(project_id: int, payload: AnalysisCreate, request: Request, 
 def get_analysis(task_id: int, request: Request, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     task = TaskService(db).get_task(current_user, task_id)
     return success(TaskOut.model_validate(task).model_dump(), trace_id=request_trace_id(request))
+
+
+@router.get("/projects/{project_id}/relationships")
+def get_relationships(project_id: int, request: Request, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """返回项目的函数清单、函数调用关系与控制流，供验收核对逐条对应原代码。"""
+    project = ProjectService(db).get_owned(current_user, project_id)
+    if not has_current_index(project):
+        raise ConflictException("当前源码尚未完成解析，请先解析后生成")
+
+    source_files = db.scalars(
+        select(SourceFile).where(SourceFile.project_id == project_id).order_by(SourceFile.relative_path)
+    ).all()
+    symbols = db.scalars(
+        select(Symbol).where(Symbol.project_id == project_id).order_by(Symbol.file_id, Symbol.start_line)
+    ).all()
+    deps = db.scalars(
+        select(Dependency).where(Dependency.project_id == project_id).order_by(Dependency.id)
+    ).all()
+
+    file_by_id = {f.id: f for f in source_files}
+    symbol_by_id = {s.id: s for s in symbols}
+
+    functions = [
+        {
+            "id": s.id,
+            "name": s.name,
+            "kind": s.kind,
+            "qualified_name": s.qualified_name,
+            "file": file_by_id[s.file_id].relative_path if s.file_id in file_by_id else None,
+            "start_line": s.start_line,
+            "end_line": s.end_line,
+            "signature": s.signature,
+        }
+        for s in symbols
+        if s.kind in ("function", "method")
+    ]
+
+    calls = [
+        {
+            "id": d.id,
+            "caller": symbol_by_id[d.source_symbol_id].qualified_name
+            if d.source_symbol_id and d.source_symbol_id in symbol_by_id else None,
+            "callee": symbol_by_id[d.target_symbol_id].qualified_name
+            if d.target_symbol_id and d.target_symbol_id in symbol_by_id else None,
+            "callee_file": file_by_id[d.target_file_id].relative_path
+            if d.target_file_id and d.target_file_id in file_by_id else None,
+            "source_file": file_by_id[d.source_file_id].relative_path
+            if d.source_file_id and d.source_file_id in file_by_id else None,
+            "line_number": d.line_number,
+            "code_snippet": d.code_snippet,
+            "version": d.version,
+            "confidence": float(d.confidence) if d.confidence is not None else None,
+            "evidence": d.evidence,
+            "unknown": d.target_symbol_id is None and d.target_file_id is None,
+        }
+        for d in deps
+        if d.relation_type == "calls"
+    ]
+
+    flows = [
+        {
+            "file": f.relative_path,
+            "version": (f.control_flow or {}).get("version"),
+            "control_flow": f.control_flow,
+            "error": f.control_flow_error,
+        }
+        for f in source_files
+    ]
+
+    return success(
+        {"functions": functions, "calls": calls, "control_flows": flows},
+        trace_id=request_trace_id(request),
+    )
