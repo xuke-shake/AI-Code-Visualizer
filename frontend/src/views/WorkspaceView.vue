@@ -495,6 +495,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="toolbar header-actions">
         <FunctionSelector />
+        <button class="btn-secondary" @click="router.push({ path: '/workspace/' + projectId + '/scenarios', query: { fn: analysisStore.selectedFunctionId } })">测试场景</button>
         <div class="window-dropdown">
           <button class="btn-secondary window-btn"  @click.stop="showWindowMenu = !showWindowMenu">
             窗口

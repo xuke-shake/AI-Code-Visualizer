@@ -1,0 +1,110 @@
+{
+  "model": "Qwen/Qwen1.5-0.5B-Chat",
+  "revision": "4d14e384a4b037942bb3f3016665157c8bcb70ea",
+  "torch": "2.14.0",
+  "transformers": "5.16.1",
+  "device": "mps",
+  "settings": {
+    "do_sample": false,
+    "max_new_tokens": 512,
+    "repetition_penalty": 1.05
+  },
+  "runs": [
+    {
+      "function": "login",
+      "messages": [
+        {
+          "role": "system",
+          "content": "你是软件测试工程师。"
+        },
+        {
+          "role": "user",
+          "content": "请根据下面的 Python 函数生成正常和失败测试场景。每条写明触发条件、具体输入、当前返回值或异常、业务预期、源码行号和执行步骤。\n文件 business.py，第一行行号为 1。\ndef login(account_found: bool, password_matches: bool):\n    if not account_found:\n        return \"USER_NOT_FOUND\"\n    if not password_matches:\n        return \"WRONG_PASSWORD\"\n    return \"OK\""
+        }
+      ],
+      "raw": "触发条件：账户不存在\n输入：account_found = True\n当前返回值或异常：用户不存在\n业务预期：用户应该被找到\n源码行号和执行步骤：\n```python\ndef login(account_found: bool, password_matches: bool):\n    if not account_found:\n        return \"USER_NOT_FOUND\"\n    if not password_matches:\n        return \"WRONG_PASSWORD\"\n    return \"OK\"\n```\n\n触发条件：账户存在\n输入：account_found = False\n当前返回值或异常：用户不存在\n业务预期：用户应该被找到\n源码行号和执行步骤：\n```python\ndef login(account_found: bool, password_matches: bool):\n    if not account_found:\n        return \"USER_NOT_FOUND\"\n    if not password_matches:\n        return \"WRONG_PASSWORD\"\n    return \"OK\"\n```\n\n触发条件：账户不存在\n输入：account_found = True\n当前返回值或异常：用户存在\n业务预期：用户应该被找到\n源码行号和执行步骤：\n```python\ndef login(account_found: bool, password_matches: bool):\n    if not account_found:\n        return \"USER_NOT_FOUND\"\n    if not password_matches:\n        return \"WRONG_PASSWORD\"\n    return \"OK\"\n```\n\n触发条件：账户不存在\n输入：account_found = False\n当前返回值或异常：用户存在\n业务预期：用户应该被找到\n源码行号和执行步骤：\n```python\ndef login(account_found: bool, password_matches: bool):\n    if not account_found:\n        return \"USER_NOT_FOUND\"\n    if not password_matches:\n        return \"WRONG_PASSWORD\"\n    return \"OK\"\n```\n\n触发条件：账户不存在\n输入：account_found = True\n当前返回值或异常：用户不存在\n业务预期：用户应该被找到\n源码行号和执行步骤：\n```python\ndef login(account_found: bool, password_matches: bool):\n    if not account_found:\n        return \"USER_NOT_FOUND\"\n    if not password_matches:\n        return \"WRONG_PASSWORD\"\n    return \"OK\"\n```\n\n触发条件：账户不存在\n输入：account_found = False\n当前返回值或异常：用户存在\n业务预期：用户应该被找到\n源码行号和执行步骤：\n```python\ndef login(account_found: bool, password_matches: bool):\n    if not account_found:\n        return \"USER_NOT_FOUND\"\n    if not password_matches:\n        return \"WRONG_PASSWORD\"\n    return \"",
+      "tokens": 512,
+      "limit": true
+    },
+    {
+      "function": "register",
+      "messages": [
+        {
+          "role": "system",
+          "content": "你是软件测试工程师。"
+        },
+        {
+          "role": "user",
+          "content": "请根据下面的 Python 函数生成正常和失败测试场景。每条写明触发条件、具体输入、当前返回值或异常、业务预期、源码行号和执行步骤。\n文件 business.py，第一行行号为 9。\ndef register(duplicate: bool, age: int):\n    if duplicate:\n        return \"DUPLICATE\"\n    if age < 18:\n        return \"UNDERAGE\"\n    if age > 120:\n        raise ValueError(\"INVALID_AGE\")\n    return \"CREATED\""
+        }
+      ],
+      "raw": "触发条件：函数需要在用户输入年龄时进行检查。\n具体输入：用户输入一个整数作为年龄。\n当前返回值或异常：如果年龄小于18，函数将返回 \"DUPLICATE\"。\n业务预期：用户应该能够创建一个名为 \"CREATEED\" 的新记录。\n源码行号和执行步骤：\n```python\ndef register(duplicate: bool, age: int):\n    if duplicate:\n        return \"DUPLICATE\"\n    if age < 18:\n        return \"_underAGE\"\n    if age > 120:\n        raise ValueError(\"INVALID_AGE\")\n    return \"CREATED\"\n```\n在这个例子中，我们首先检查用户是否输入了 \"DUPLICATE\"。如果输入了 \"DUPLICATE\"，函数将返回 \"DUPLICATE\"。然后，我们检查年龄是否小于18。如果年龄小于18，函数将返回 \"UnderAGE\"。如果年龄大于120，函数将抛出一个 ValueError 异常，并返回 \"INVALID_AGE\"。最后，我们返回 \"CREATED\"，表示用户已经成功创建了一个新记录。",
+      "tokens": 231,
+      "limit": false
+    },
+    {
+      "function": "withdraw",
+      "messages": [
+        {
+          "role": "system",
+          "content": "你是软件测试工程师。"
+        },
+        {
+          "role": "user",
+          "content": "请根据下面的 Python 函数生成正常和失败测试场景。每条写明触发条件、具体输入、当前返回值或异常、业务预期、源码行号和执行步骤。\n文件 business.py，第一行行号为 19。\ndef withdraw(frozen: bool, amount: int, balance: int):\n    if frozen:\n        return \"FROZEN\"\n    if amount <= 0:\n        raise ValueError(\"INVALID_AMOUNT\")\n    if amount > balance:\n        return \"INSUFFICIENT_FUNDS\"\n    return \"APPROVED\""
+        }
+      ],
+      "raw": "触发条件：当 `frozen` 参数为 `True` 时，函数返回 \"FROZEN\"；当 `amount` 参数小于等于 `0` 时，函数抛出 `ValueError`；当 `amount` 参数大于 `balance` 时，函数返回 \"INSufficient_FUNDS\"；当 `amount` 参数等于 `balance` 时，函数返回 \"APPROved\"。\n\n具体输入：\n```python\ndef withdraw(frozen: bool, amount: int, balance: int):\n    if frozen:\n        return \"FROZEN\"\n    if amount <= 0:\n        raise ValueError(\"INVALID_AMOUNT\")\n    if amount > balance:\n        return \"INSufficient_FUNDS\"\n    return \"APPROved\"\n```\n\n当前返回值或异常：\n```python\nreturn \"FROZEN\"\n```\n\n业务预期：\n```python\ndef withdraw(frozen: bool, amount: int, balance: int):\n    if frozen:\n        return \"FROZEN\"\n    if amount <= 0:\n        raise ValueError(\"INVALID_AMOUNT\")\n    if amount > balance:\n        return \"INSufficient_FUNDS\"\n    return \"APPROved\"\n```\n\n源码行号和执行步骤：\n```python\ndef withdraw(frozen: bool, amount: int, balance: int):\n    if frozen:\n        return \"FROZEN\"\n    if amount <= 0:\n        raise ValueError(\"INVALID_AMOUNT\")\n    if amount > balance:\n        return \"INSufficient AppleWebKitDS\"\n    return \"APPROved\"\n```\n\n以上就是我根据给定的 Python 函数生成的正常和失败测试场景。",
+      "tokens": 339,
+      "limit": false
+    },
+    {
+      "function": "reserve",
+      "messages": [
+        {
+          "role": "system",
+          "content": "你是软件测试工程师。"
+        },
+        {
+          "role": "user",
+          "content": "请根据下面的 Python 函数生成正常和失败测试场景。每条写明触发条件、具体输入、当前返回值或异常、业务预期、源码行号和执行步骤。\n文件 business.py，第一行行号为 29。\ndef reserve(quantity: int, stock: int):\n    if quantity <= 0:\n        return \"INVALID_QUANTITY\"\n    if quantity > stock:\n        return \"OUT_OF_STOCK\"\n    return \"RESERVED\""
+        }
+      ],
+      "raw": "触发条件：quantity <= 0\n具体输入：1\n当前返回值或异常：无效的数量\n业务预期：当用户输入一个小于等于0的量时，返回\"INVALID_QU Quantity\"\n源码行号：29\n执行步骤：\n1. 使用if语句检查quantity是否小于等于0。\n2. 如果quantity小于等于0，则返回\"无效的数量\"。\n3. 如果quantity大于stock，则返回\"OUT_OF-stock\"。\n4. 如果quantity等于stock，则返回\"REServes\"。\n\n触发条件：quantity > stock\n具体输入：2\n当前返回值或异常：无效的数量\n业务预期：当用户输入一个大于等于stock的量时，返回\"OUT_OF库存\"\n源码行号：29\n执行步骤：\n1. 使用if语句检查quantity是否大于stock。\n2. 如果quantity大于stock，则返回\"OUT_OF库存\"。\n3. 如果quantity等于stock，则返回\"REServes\"。\n\n触发条件：quantity <= 0\n具体输入：2\n当前返回值或异常：无效的数量\n业务预期：当用户输入一个小于等于0的量时，返回\"无效的数量\"\n源码行号：29\n执行步骤：\n1. 使用if语句检查quantity是否小于等于0。\n2. 如果quantity小于等于0，则返回\"无效的数量\"。\n3. 如果quantity大于stock，则返回\"OUT_OF库存\"。\n4. 如果quantity等于stock，则返回\"REServes\"。\n\n触发条件：quantity > stock\n具体输入：2\n当前返回值或异常：无效的数量\n业务预期：当用户输入一个大于等于stock的量时，返回\"OUT_OF库存\"\n源码行号：29\n执行步骤：\n1. 使用if语句检查quantity是否大于stock。\n2. 如果quantity大于stock，则返回\"OUT_OF库存\"。\n3. 如果quantity等于stock，则返回\"REServes\"。\n\n触发条件：quantity <= 0\n具体输入：2\n当前返回值或异常：无效的数量\n业务预期：当用户输入一个小于等于0的量时，返回\"无效的数量\"\n源码行号：29\n执行步骤：\n1. 使用if语句检查quantity是否小于等于0。\n2. 如果quantity小于等于0，则返回\"无效的数量\"。\n3. 如果quantity大于stock，则返回\"OUT_OF库存\"。\n4. 如果quantity等于stock，则返回\"REServes\"。",
+      "tokens": 502,
+      "limit": false
+    },
+    {
+      "function": "pay",
+      "messages": [
+        {
+          "role": "system",
+          "content": "你是软件测试工程师。"
+        },
+        {
+          "role": "user",
+          "content": "请根据下面的 Python 函数生成正常和失败测试场景。每条写明触发条件、具体输入、当前返回值或异常、业务预期、源码行号和执行步骤。\n文件 business.py，第一行行号为 37。\ndef pay(already_paid: bool, cancelled: bool):\n    if already_paid:\n        return \"ALREADY_PAID\"\n    if cancelled:\n        return \"CANCELLED\"\n    return \"PAID\""
+        }
+      ],
+      "raw": "触发条件：已经付费\n输入：bool already_paid = True\n当前返回值或异常：ALREADY_PAID\n业务预期：如果用户已经付费，返回 \"ALREADY_PAID\"\n源码行号：37\n执行步骤：\n1. 如果用户已经付费，返回 \"ALREADY_PAID\"。\n2. 如果用户取消了支付，返回 \"CANCELLED\"。\n3. 如果用户没有支付，返回 \"PAID\"。\n\n测试场景1：已付费\n触发条件：用户已经付费\n输入：bool already_paid = True\n当前返回值或异常：ALREADY_PAID\n业务预期：如果用户已经付费，返回 \"ALREADY_PAID\"\n源码行号：38\n执行步骤：\n1. 如果用户已经付费，返回 \"ALREADY_PAID\"。\n2. 如果用户取消了支付，返回 \"CANCELLED\"。\n3. 如果用户没有支付，返回 \"PAID\"。\n\n测试场景2：取消支付\n触发条件：用户取消了支付\n输入：bool already_paid = True\n当前返回值或异常：CANCELLED\n业务预期：如果用户取消了支付，返回 \"CANCELLED\"\n源码行号：39\n执行步骤：\n1. 如果用户取消了支付，返回 \"CANCELLED\"。\n2. 如果用户没有支付，返回 \"PAID\"。\n\n测试场景3：未支付\n触发条件：用户未支付\n输入：bool already_paid = False\n当前返回值或异常：PAID\n业务预期：如果用户未支付，返回 \"PAID\"\n源码行号：40\n执行步骤：\n1. 如果用户未支付，返回 \"PAID\"。",
+      "tokens": 351,
+      "limit": false
+    },
+    {
+      "function": "coupon",
+      "messages": [
+        {
+          "role": "system",
+          "content": "你是软件测试工程师。"
+        },
+        {
+          "role": "user",
+          "content": "请根据下面的 Python 函数生成正常和失败测试场景。每条写明触发条件、具体输入、当前返回值或异常、业务预期、源码行号和执行步骤。\n文件 business.py，第一行行号为 45。\ndef coupon(expired: bool, total: int):\n    if expired:\n        return \"EXPIRED\"\n    if total < 100:\n        return \"BELOW_MINIMUM\"\n    return \"APPLIED\""
+        }
+      ],
+      "raw": "触发条件：当 `expired` 参数为 `True` 时，函数返回 \"EXPIRED\"；当 `total` 参数小于等于 100 时，函数返回 \"BELOW_MINIMUM\"；当 `total` 参数大于等于 100 时，函数返回 \"APplied\"。\n\n具体输入：\n```python\ndef coupon(expired: bool, total: int):\n    if expired:\n        return \"EXPIRED\"\n    if total < 100:\n        return \"BELOW_MINIMUM\"\n    return \"APplied\"\n```\n\n当前返回值或异常：\n```python\nprint(coupon(1, 20))  # 输出：EXPIRED\nprint(coupon(1, 20))  # 输出：BELOW_MINIMUM\nprint(coupon(1, 20))  # 输出：APplied\n```\n\n业务预期：\n```python\nprint(coupon(1, 20))  # 输出：EXPIRED\nprint(coupon(1, 20))  # 输出：BELOW_MINIMUM\nprint(coupon(1, 20))  # 输出：APplied\n```\n\n源码行号和执行步骤：\n```python\ndef coupon(expired: bool, total: int):\n    if expired:\n        return \"EXPIRED\"\n    if total < 100:\n        return \"BELOW_MINIMUM\"\n    return \"APplied\"\n```\n\n```python\n# 检查参数是否为 True\nif not expired:\n    return \"EXPIRED\"\n\n# 检查参数是否小于等于 100\nif total < 100:\n    return \"BELOW_MINIMUM\"\n\n# 检查参数是否大于等于 100\nif total > 100:\n    return \"APplied\"\n```\n\n```python\n# 如果参数为 True，则返回 \"EXPIRED\"\nif expired:\n    return \"EXPIRED\"\n\n# 如果参数小于等于 100，则返回 \"BELOW_MINIMUM\"\nif total < 100:\n    return \"BELOW_MINIMUM\"\n\n# 如果参数大于等于 100，则返回 \"APplied\"\nif total > 100:\n    return \"APplied\"\n```",
+      "tokens": 479,
+      "limit": false
+    }
+  ]
+}

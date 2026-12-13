@@ -12,6 +12,8 @@ const router = createRouter({
     { path: '/', redirect: '/projects' },
     { path: '/login', component: LoginView, meta: { public: true } },
     { path: '/projects', component: ProjectListView, meta: { requiresAuth: true } },
+    { path: '/scenarios', component: () => import('@/views/ScenarioStartView.vue'), meta: { requiresAuth: true } },
+    { path: '/workspace/:projectId/scenarios', component: () => import('@/views/ScenarioView.vue'), meta: { requiresAuth: true } },
     { path: '/workspace/:projectId', component: WorkspaceView, meta: { requiresAuth: true } },
     { path: '/admin', component: AdminDashboard, meta: { requiresAuth: true, role: 'admin' } },
   ],

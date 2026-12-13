@@ -1,0 +1,21 @@
+编号	函数	参考条件	参考行为	模块条件	模块结果	模块依据	模块输入	模块行为	源码行	模型建议	普通条件	普通结果	普通依据	普通提示判定说明	辅助建议复核
+L1	login	账号不存在	USER_NOT_FOUND	1	1	1	"{""account_found"": false, ""password_matches"": false}"	return 'USER_NOT_FOUND'	2-3	用户未找到账户。	0	1	0	第一条描述账号不存在却将 account_found 设为 True，结果描述为用户不存在	只描述现象，未说明拒绝登录
+L2	login	账号存在但密码不匹配	WRONG_PASSWORD	1	1	1	"{""account_found"": true, ""password_matches"": false}"	return 'WRONG_PASSWORD'	2-5	账户已存在，但密码匹配错误。	0	0	0	遗漏密码错误路径，复述源码不算场景	只描述密码不匹配
+L3	login	账号存在且密码正确	OK	1	1	1	"{""account_found"": true, ""password_matches"": true}"	return 'OK'	2-6	用户未找到账户，但密码匹配正确。	0	0	0	没有给出两个条件均为真的成功场景	账号不存在与成功路径矛盾
+R1	register	账号重复，优先拒绝	DUPLICATE	1	1	1	"{""duplicate"": true, ""age"": 1}"	return 'DUPLICATE'	10-11	"编码：在函数 `register` 中，我们使用了 Python 的 `if` 语句来检查 ` Duplicate` 是否为 `True`。如果 `Duplicate` 是 `True`，则返回 ""DUPLICATE""。否则，返回 ""UnderAGE""。"	0	1	0	正文提到 DUPLICATE，但将布尔条件解释为用户输入字符串	重复注册和年龄判断混淆
+R2	register	未重复，年龄低于18岁	UNDERAGE	1	1	1	"{""duplicate"": false, ""age"": 17}"	return 'UNDERAGE'	10-13	"注释：在函数 `register` 中，我们使用了 Python 的 `return` 语句来返回预期的行为。例如，我们返回 ""DUPLICATE"" 或 ""UnderAGE""。"	0	0	0	当前返回值写成 DUPLICATE，后文大小写也有误	未给出未成年限制
+R3	register	未重复，年龄超过120岁	"raise ValueError(""INVALID_AGE"")"	1	1	1	"{""duplicate"": false, ""age"": 121}"	raise ValueError('INVALID_AGE')	10-15	"字符串：在函数 `register` 中，我们使用了 Python 的 `str.format` 方法来格式化字符串。例如，我们格式化字符串为 ""DUPLICATE"" 或 ""UnderAGE""。"	0	0	0	说明混淆抛异常与返回值，未排除重复账号	编造字符串格式化过程
+R4	register	未重复，年龄在18至120岁之间含两端	CREATED	1	1	1	"{""duplicate"": false, ""age"": 18}"	return 'CREATED'	10-16	行号：在函数 `register` 中，我们使用了 Python 的 `enumerate` 方法来获取函数的参数和返回值。例如，我们获取了 `Duplicate` 和 `age` 的值，并将其存储在变量 `duplicates` 和 `age` 中。	0	1	0	结尾提及 CREATED，未给出完整准入条件	编造 enumerate 调用
+W1	withdraw	账户冻结	FROZEN	1	1	1	"{""frozen"": true, ""amount"": 1, ""balance"": 1}"	return 'FROZEN'	20-21	"根据业务需求，我们希望在给定的范围内（例如，19到25），如果 `frozen` 是 `true`，则返回 ""FROZEN""；否则，返回 ""INSufficient_FUNDS""。"	1	1	0	首句给出了冻结条件和 FROZEN，后两项无关参数未列出。未定位行号	额外引入不存在的年龄范围
+W2	withdraw	账户正常，金额不大于0	"raise ValueError(""INVALID_AMOUNT"")"	1	1	1	"{""frozen"": false, ""amount"": 0, ""balance"": 1}"	raise ValueError('INVALID_AMOUNT')	20-23	"如果 `amount` 大于等于 `0`，则返回 ""INSufficient_FUNDS""。"	0	0	0	未排除冻结，未写出异常消息	金额方向和结果均错误
+W3	withdraw	账户正常，金额为正且超过余额	INSUFFICIENT_FUNDS	1	1	1	"{""frozen"": false, ""amount"": 1, ""balance"": 0}"	return 'INSUFFICIENT_FUNDS'	20-25	"如果 `amount` 小于等于 `balance`，则返回 ""Insufficient问题是由于资金不足导致的""。"	0	0	0	未排除先前分支，返回码大小写错误	比较方向错误
+W4	withdraw	账户正常，金额为正且不超过余额	APPROVED	1	1	1	"{""frozen"": false, ""amount"": 1, ""balance"": 1}"	return 'APPROVED'	20-26	"如果 `amount` 大于等于 `balance`，但小于等于 `amount`，则返回 ""APPROved""。"	0	0	0	未给出完整条件，APPROved 大小写错误	条件不完整，返回码错误
+S1	reserve	请求数量不大于0	INVALID_QUANTITY	1	1	1	"{""quantity"": 0, ""stock"": 1}"	return 'INVALID_QUANTITY'	30-31	无效的数量	0	1	0	描述非正数却举例 1，结果文字表示数量无效。第29行只有函数签名	只描述数量无效
+S2	reserve	请求量为正且超过库存	OUT_OF_STOCK	1	1	1	"{""quantity"": 1, ""stock"": 0}"	return 'OUT_OF_STOCK'	30-33	库存不足	0	0	0	缺库存输入，当前结果仍写无效数量	只描述库存不足
+S3	reserve	请求量为正且库存足够	RESERVED	1	1	1	"{""quantity"": 1, ""stock"": 1}"	return 'RESERVED'	30-34	库存过多	0	0	0	未给出成功场景，步骤中的结果拼写也有误	库存足够被写成库存过多
+P1	pay	订单已支付	ALREADY_PAID	1	1	1	"{""already_paid"": true, ""cancelled"": false}"	return 'ALREADY_PAID'	38-39	"已经付款： {""Already_paid"": true, ""cancelled"": false}"	1	1	0	已支付与 ALREADY_PAID 一致，重复输出只计一次。37或38行未包含返回语句	只复述已付款状态
+P2	pay	未支付但订单已取消	CANCELLED	1	1	1	"{""already_paid"": false, ""cancelled"": true}"	return 'CANCELLED'	38-41	"已经付款： {""Already_paid"": false, ""cancelled"": true}"	0	1	0	已取消却给 already_paid=True，结果字段为 CANCELLED，39行属于其他路径	把取消订单写成已付款
+P3	pay	订单未支付且未取消	PAID	1	1	1	"{""already_paid"": false, ""cancelled"": false}"	return 'PAID'	38-42	"已经付款： {""Already_paid"": false, ""cancelled"": false}"	0	1	0	未排除取消订单，结果字段为 PAID，40行是取消判断	把可支付订单写成已付款
+C1	coupon	优惠券过期	EXPIRED	1	1	1	"{""expired"": true, ""total"": 1}"	return 'EXPIRED'	46-47	缺乏业务预期建议	1	1	0	首句过期返回 EXPIRED 正确。后续对同一输入列出三种结果，依据不通过	模型明确缺少建议
+C2	coupon	券有效但总额低于100元	BELOW_MINIMUM	1	1	1	"{""expired"": false, ""total"": 99}"	return 'BELOW_MINIMUM'	46-49	缺乏业务预期建议	0	1	0	小于100写成小于等于100，结果字段为 BELOW_MINIMUM	模型明确缺少建议
+C3	coupon	券有效且总额至少100元	APPLIED	1	1	1	"{""expired"": false, ""total"": 100}"	return 'APPLIED'	46-50	缺乏业务预期建议	0	0	0	未排除过期，APplied 大小写错误	模型明确缺少建议

@@ -1,0 +1,87 @@
+[
+  {
+    "title": "路径 1 · return 'USER_NOT_FOUND'",
+    "condition": "not account_found 成立",
+    "inputs": "{\"account_found\": false, \"password_matches\": false}",
+    "expected": "",
+    "rule": "",
+    "start": 2,
+    "end": 3,
+    "status": "待确认",
+    "file": "business.py",
+    "function": "login",
+    "version": "upload:5:v3:cd3c11f2915821f1f8137038cc585563",
+    "origin": "rules",
+    "behavior": "return 'USER_NOT_FOUND'",
+    "suggestion": "",
+    "steps": [
+      {
+        "line": 2,
+        "test": "not account_found",
+        "taken": true
+      }
+    ],
+    "evidence": "    if not account_found:\n        return \"USER_NOT_FOUND\"",
+    "defect": null
+  },
+  {
+    "title": "路径 2 · return 'WRONG_PASSWORD'",
+    "condition": "not account_found 不成立 且 not password_matches 成立",
+    "inputs": "{\"account_found\": true, \"password_matches\": false}",
+    "expected": "",
+    "rule": "",
+    "start": 2,
+    "end": 5,
+    "status": "待确认",
+    "file": "business.py",
+    "function": "login",
+    "version": "upload:5:v3:cd3c11f2915821f1f8137038cc585563",
+    "origin": "rules",
+    "behavior": "return 'WRONG_PASSWORD'",
+    "suggestion": "",
+    "steps": [
+      {
+        "line": 2,
+        "test": "not account_found",
+        "taken": false
+      },
+      {
+        "line": 4,
+        "test": "not password_matches",
+        "taken": true
+      }
+    ],
+    "evidence": "    if not account_found:\n        return \"USER_NOT_FOUND\"\n    if not password_matches:\n        return \"WRONG_PASSWORD\"",
+    "defect": null
+  },
+  {
+    "title": "路径 3 · return 'OK'",
+    "condition": "not account_found 不成立 且 not password_matches 不成立",
+    "inputs": "{\"account_found\": true, \"password_matches\": true}",
+    "expected": "",
+    "rule": "",
+    "start": 2,
+    "end": 6,
+    "status": "待确认",
+    "file": "business.py",
+    "function": "login",
+    "version": "upload:5:v3:cd3c11f2915821f1f8137038cc585563",
+    "origin": "rules",
+    "behavior": "return 'OK'",
+    "suggestion": "",
+    "steps": [
+      {
+        "line": 2,
+        "test": "not account_found",
+        "taken": false
+      },
+      {
+        "line": 4,
+        "test": "not password_matches",
+        "taken": false
+      }
+    ],
+    "evidence": "    if not account_found:\n        return \"USER_NOT_FOUND\"\n    if not password_matches:\n        return \"WRONG_PASSWORD\"\n    return \"OK\"",
+    "defect": null
+  }
+]

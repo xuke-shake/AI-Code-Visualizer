@@ -1,0 +1,127 @@
+[
+  {
+    "title": "路径 1 · return 'DUPLICATE'",
+    "condition": "duplicate 成立",
+    "inputs": "{\"duplicate\": true, \"age\": 1}",
+    "expected": "编码：在函数 `register` 中，我们使用了 Python 的 `if` 语句来检查 ` Duplicate` 是否为 `True`。如果 `Duplicate` 是 `True`，则返回 \"DUPLICATE\"。否则，返回 \"UnderAGE\"。",
+    "rule": "",
+    "start": 10,
+    "end": 11,
+    "status": "待确认",
+    "file": "business.py",
+    "function": "register",
+    "version": "upload:7:v3:cd3c11f2915821f1f8137038cc585563",
+    "origin": "assisted",
+    "behavior": "return 'DUPLICATE'",
+    "suggestion": "编码：在函数 `register` 中，我们使用了 Python 的 `if` 语句来检查 ` Duplicate` 是否为 `True`。如果 `Duplicate` 是 `True`，则返回 \"DUPLICATE\"。否则，返回 \"UnderAGE\"。",
+    "steps": [
+      {
+        "line": 10,
+        "test": "duplicate",
+        "taken": true
+      }
+    ],
+    "evidence": "    if duplicate:\n        return \"DUPLICATE\"",
+    "defect": null
+  },
+  {
+    "title": "路径 2 · return 'UNDERAGE'",
+    "condition": "duplicate 不成立 且 age < 18 成立",
+    "inputs": "{\"duplicate\": false, \"age\": 17}",
+    "expected": "注释：在函数 `register` 中，我们使用了 Python 的 `return` 语句来返回预期的行为。例如，我们返回 \"DUPLICATE\" 或 \"UnderAGE\"。",
+    "rule": "",
+    "start": 10,
+    "end": 13,
+    "status": "待确认",
+    "file": "business.py",
+    "function": "register",
+    "version": "upload:7:v3:cd3c11f2915821f1f8137038cc585563",
+    "origin": "assisted",
+    "behavior": "return 'UNDERAGE'",
+    "suggestion": "注释：在函数 `register` 中，我们使用了 Python 的 `return` 语句来返回预期的行为。例如，我们返回 \"DUPLICATE\" 或 \"UnderAGE\"。",
+    "steps": [
+      {
+        "line": 10,
+        "test": "duplicate",
+        "taken": false
+      },
+      {
+        "line": 12,
+        "test": "age < 18",
+        "taken": true
+      }
+    ],
+    "evidence": "    if duplicate:\n        return \"DUPLICATE\"\n    if age < 18:\n        return \"UNDERAGE\"",
+    "defect": null
+  },
+  {
+    "title": "路径 3 · raise ValueError('INVALID_AGE')",
+    "condition": "duplicate 不成立 且 age < 18 不成立 且 age > 120 成立",
+    "inputs": "{\"duplicate\": false, \"age\": 121}",
+    "expected": "字符串：在函数 `register` 中，我们使用了 Python 的 `str.format` 方法来格式化字符串。例如，我们格式化字符串为 \"DUPLICATE\" 或 \"UnderAGE\"。",
+    "rule": "",
+    "start": 10,
+    "end": 15,
+    "status": "待确认",
+    "file": "business.py",
+    "function": "register",
+    "version": "upload:7:v3:cd3c11f2915821f1f8137038cc585563",
+    "origin": "assisted",
+    "behavior": "raise ValueError('INVALID_AGE')",
+    "suggestion": "字符串：在函数 `register` 中，我们使用了 Python 的 `str.format` 方法来格式化字符串。例如，我们格式化字符串为 \"DUPLICATE\" 或 \"UnderAGE\"。",
+    "steps": [
+      {
+        "line": 10,
+        "test": "duplicate",
+        "taken": false
+      },
+      {
+        "line": 12,
+        "test": "age < 18",
+        "taken": false
+      },
+      {
+        "line": 14,
+        "test": "age > 120",
+        "taken": true
+      }
+    ],
+    "evidence": "    if duplicate:\n        return \"DUPLICATE\"\n    if age < 18:\n        return \"UNDERAGE\"\n    if age > 120:\n        raise ValueError(\"INVALID_AGE\")",
+    "defect": null
+  },
+  {
+    "title": "路径 4 · return 'CREATED'",
+    "condition": "duplicate 不成立 且 age < 18 不成立 且 age > 120 不成立",
+    "inputs": "{\"duplicate\": false, \"age\": 18}",
+    "expected": "行号：在函数 `register` 中，我们使用了 Python 的 `enumerate` 方法来获取函数的参数和返回值。例如，我们获取了 `Duplicate` 和 `age` 的值，并将其存储在变量 `duplicates` 和 `age` 中。",
+    "rule": "",
+    "start": 10,
+    "end": 16,
+    "status": "待确认",
+    "file": "business.py",
+    "function": "register",
+    "version": "upload:7:v3:cd3c11f2915821f1f8137038cc585563",
+    "origin": "assisted",
+    "behavior": "return 'CREATED'",
+    "suggestion": "行号：在函数 `register` 中，我们使用了 Python 的 `enumerate` 方法来获取函数的参数和返回值。例如，我们获取了 `Duplicate` 和 `age` 的值，并将其存储在变量 `duplicates` 和 `age` 中。",
+    "steps": [
+      {
+        "line": 10,
+        "test": "duplicate",
+        "taken": false
+      },
+      {
+        "line": 12,
+        "test": "age < 18",
+        "taken": false
+      },
+      {
+        "line": 14,
+        "test": "age > 120",
+        "taken": false
+      }
+    ],
+    "evidence": "    if duplicate:\n        return \"DUPLICATE\"\n    if age < 18:\n        return \"UNDERAGE\"\n    if age > 120:\n        raise ValueError(\"INVALID_AGE\")\n    return \"CREATED\"",
+    "defect": null
+  }
+]

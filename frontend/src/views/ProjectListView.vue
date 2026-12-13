@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { ListChecks } from 'lucide-vue-next'
 import StatCard from '@/components/StatCard.vue'
 import { useProjectStore } from '@/stores/projectStore'
 import { useUserStore } from '@/stores/userStore'
@@ -264,6 +265,9 @@ onMounted(async () => {
       </div>
       <div class="toolbar">
         <button v-if="userStore.isAdmin" class="btn-secondary" @click="router.push('/admin')">管理员后台</button>
+        <button class="btn-secondary test-entry" :disabled="actionPending" @click="router.push('/scenarios')">
+          <ListChecks :size="14" />测试场景
+        </button>
         <button class="btn-primary" @click="openCreateDialog">新建项目</button>
         <button class="btn-secondary" @click="logout">退出</button>
       </div>
@@ -367,6 +371,11 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.test-entry {
+  gap: 5px;
+  color: var(--primary);
+  font-weight: 600;
+}
 .project-page {
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr) auto;
