@@ -13,7 +13,10 @@ from app.models.audit_log import AuditLog
 from app.models.upload import Upload
 from app.models.qa_record import QARecord
 
+from app.models.scenario import Scenario
+
 __all__ = [
+    "Scenario",
     "User",
     "Quota",
     "Project",

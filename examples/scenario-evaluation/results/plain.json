@@ -1,0 +1,80 @@
+[
+  {
+    "function": "login",
+    "messages": [
+      {
+        "role": "system",
+        "content": "你是软件测试工程师。"
+      },
+      {
+        "role": "user",
+        "content": "请根据下面的 Python 函数生成正常和失败测试场景。每条写明触发条件、具体输入、当前返回值或异常、业务预期、源码行号和执行步骤。\n文件 business.py，第一行行号为 1。\ndef login(account_found: bool, password_matches: bool):\n    if not account_found:\n        return \"USER_NOT_FOUND\"\n    if not password_matches:\n        return \"WRONG_PASSWORD\"\n    return \"OK\""
+      }
+    ]
+  },
+  {
+    "function": "register",
+    "messages": [
+      {
+        "role": "system",
+        "content": "你是软件测试工程师。"
+      },
+      {
+        "role": "user",
+        "content": "请根据下面的 Python 函数生成正常和失败测试场景。每条写明触发条件、具体输入、当前返回值或异常、业务预期、源码行号和执行步骤。\n文件 business.py，第一行行号为 9。\ndef register(duplicate: bool, age: int):\n    if duplicate:\n        return \"DUPLICATE\"\n    if age < 18:\n        return \"UNDERAGE\"\n    if age > 120:\n        raise ValueError(\"INVALID_AGE\")\n    return \"CREATED\""
+      }
+    ]
+  },
+  {
+    "function": "withdraw",
+    "messages": [
+      {
+        "role": "system",
+        "content": "你是软件测试工程师。"
+      },
+      {
+        "role": "user",
+        "content": "请根据下面的 Python 函数生成正常和失败测试场景。每条写明触发条件、具体输入、当前返回值或异常、业务预期、源码行号和执行步骤。\n文件 business.py，第一行行号为 19。\ndef withdraw(frozen: bool, amount: int, balance: int):\n    if frozen:\n        return \"FROZEN\"\n    if amount <= 0:\n        raise ValueError(\"INVALID_AMOUNT\")\n    if amount > balance:\n        return \"INSUFFICIENT_FUNDS\"\n    return \"APPROVED\""
+      }
+    ]
+  },
+  {
+    "function": "reserve",
+    "messages": [
+      {
+        "role": "system",
+        "content": "你是软件测试工程师。"
+      },
+      {
+        "role": "user",
+        "content": "请根据下面的 Python 函数生成正常和失败测试场景。每条写明触发条件、具体输入、当前返回值或异常、业务预期、源码行号和执行步骤。\n文件 business.py，第一行行号为 29。\ndef reserve(quantity: int, stock: int):\n    if quantity <= 0:\n        return \"INVALID_QUANTITY\"\n    if quantity > stock:\n        return \"OUT_OF_STOCK\"\n    return \"RESERVED\""
+      }
+    ]
+  },
+  {
+    "function": "pay",
+    "messages": [
+      {
+        "role": "system",
+        "content": "你是软件测试工程师。"
+      },
+      {
+        "role": "user",
+        "content": "请根据下面的 Python 函数生成正常和失败测试场景。每条写明触发条件、具体输入、当前返回值或异常、业务预期、源码行号和执行步骤。\n文件 business.py，第一行行号为 37。\ndef pay(already_paid: bool, cancelled: bool):\n    if already_paid:\n        return \"ALREADY_PAID\"\n    if cancelled:\n        return \"CANCELLED\"\n    return \"PAID\""
+      }
+    ]
+  },
+  {
+    "function": "coupon",
+    "messages": [
+      {
+        "role": "system",
+        "content": "你是软件测试工程师。"
+      },
+      {
+        "role": "user",
+        "content": "请根据下面的 Python 函数生成正常和失败测试场景。每条写明触发条件、具体输入、当前返回值或异常、业务预期、源码行号和执行步骤。\n文件 business.py，第一行行号为 45。\ndef coupon(expired: bool, total: int):\n    if expired:\n        return \"EXPIRED\"\n    if total < 100:\n        return \"BELOW_MINIMUM\"\n    return \"APPLIED\""
+      }
+    ]
+  }
+]

@@ -1,0 +1,21 @@
+编号	函数	触发条件	输入JSON	当前代码行为	业务预期	依据行	流程步骤	状态
+L1	login	账号不存在	{"account_found":false,"password_matches":false}	USER_NOT_FOUND	拒绝登录，不进入密码校验	2-3	2真→3	待人工复核
+L2	login	账号存在但密码不匹配	{"account_found":true,"password_matches":false}	WRONG_PASSWORD	拒绝登录，不建立会话	2-5	2假→4真→5	待人工复核
+L3	login	账号存在且密码正确	{"account_found":true,"password_matches":true}	OK	允许登录	2-6	2假→4假→6	待人工复核
+R1	register	账号重复，优先拒绝	{"duplicate":true,"age":22}	DUPLICATE	拒绝重复注册	10-11	10真→11	待人工复核
+R2	register	未重复，年龄低于18岁	{"duplicate":false,"age":17}	UNDERAGE	未成年人不得注册	10-13	10假→12真→13	待人工复核
+R3	register	未重复，年龄超过120岁	{"duplicate":false,"age":121}	raise ValueError("INVALID_AGE")	提示年龄无效，阻止注册	10-15	10假→12假→14真→15	待人工复核
+R4	register	未重复，年龄在18至120岁之间含两端	{"duplicate":false,"age":18}	CREATED	年满18岁且年龄合理时允许注册	10-16	10假→12假→14假→16	待人工复核
+W1	withdraw	账户冻结	{"frozen":true,"amount":50,"balance":100}	FROZEN	冻结账户不可提现	20-21	20真→21	待人工复核
+W2	withdraw	账户正常，金额不大于0	{"frozen":false,"amount":0,"balance":100}	raise ValueError("INVALID_AMOUNT")	拒绝非正数提现	20-23	20假→22真→23	待人工复核
+W3	withdraw	账户正常，金额为正且超过余额	{"frozen":false,"amount":101,"balance":100}	INSUFFICIENT_FUNDS	拒绝透支	20-25	20假→22假→24真→25	待人工复核
+W4	withdraw	账户正常，金额为正且不超过余额	{"frozen":false,"amount":100,"balance":100}	APPROVED	允许提取全部可用余额	20-26	20假→22假→24假→26	待人工复核
+S1	reserve	请求数量不大于0	{"quantity":0,"stock":5}	INVALID_QUANTITY	拒绝无效预订数量	30-31	30真→31	待人工复核
+S2	reserve	请求量为正且超过库存	{"quantity":6,"stock":5}	OUT_OF_STOCK	库存不足时整笔拒绝	30-33	30假→32真→33	待人工复核
+S3	reserve	请求量为正且库存足够	{"quantity":5,"stock":5}	RESERVED	允许预订剩余全部库存	30-34	30假→32假→34	待人工复核
+P1	pay	订单已支付	{"already_paid":true,"cancelled":false}	ALREADY_PAID	拒绝重复扣款	38-39	38真→39	待人工复核
+P2	pay	未支付但订单已取消	{"already_paid":false,"cancelled":true}	CANCELLED	已取消订单不能支付	38-41	38假→40真→41	待人工复核
+P3	pay	订单未支付且未取消	{"already_paid":false,"cancelled":false}	PAID	允许支付有效订单	38-42	38假→40假→42	待人工复核
+C1	coupon	优惠券过期	{"expired":true,"total":120}	EXPIRED	过期券即使满额也不得使用	46-47	46真→47	待人工复核
+C2	coupon	券有效但总额低于100元	{"expired":false,"total":99}	BELOW_MINIMUM	未达到最低消费不得用券	46-49	46假→48真→49	待人工复核
+C3	coupon	券有效且总额至少100元	{"expired":false,"total":100}	APPLIED	恰好满100元可以用券	46-50	46假→48假→50	待人工复核

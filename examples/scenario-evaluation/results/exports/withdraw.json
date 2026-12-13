@@ -1,0 +1,127 @@
+[
+  {
+    "title": "路径 1 · return 'FROZEN'",
+    "condition": "frozen 成立",
+    "inputs": "{\"frozen\": true, \"amount\": 1, \"balance\": 1}",
+    "expected": "",
+    "rule": "",
+    "start": 20,
+    "end": 21,
+    "status": "待确认",
+    "file": "business.py",
+    "function": "withdraw",
+    "version": "upload:5:v3:cd3c11f2915821f1f8137038cc585563",
+    "origin": "rules",
+    "behavior": "return 'FROZEN'",
+    "suggestion": "",
+    "steps": [
+      {
+        "line": 20,
+        "test": "frozen",
+        "taken": true
+      }
+    ],
+    "evidence": "    if frozen:\n        return \"FROZEN\"",
+    "defect": null
+  },
+  {
+    "title": "路径 2 · raise ValueError('INVALID_AMOUNT')",
+    "condition": "frozen 不成立 且 amount <= 0 成立",
+    "inputs": "{\"frozen\": false, \"amount\": 0, \"balance\": 1}",
+    "expected": "",
+    "rule": "",
+    "start": 20,
+    "end": 23,
+    "status": "待确认",
+    "file": "business.py",
+    "function": "withdraw",
+    "version": "upload:5:v3:cd3c11f2915821f1f8137038cc585563",
+    "origin": "rules",
+    "behavior": "raise ValueError('INVALID_AMOUNT')",
+    "suggestion": "",
+    "steps": [
+      {
+        "line": 20,
+        "test": "frozen",
+        "taken": false
+      },
+      {
+        "line": 22,
+        "test": "amount <= 0",
+        "taken": true
+      }
+    ],
+    "evidence": "    if frozen:\n        return \"FROZEN\"\n    if amount <= 0:\n        raise ValueError(\"INVALID_AMOUNT\")",
+    "defect": null
+  },
+  {
+    "title": "路径 3 · return 'INSUFFICIENT_FUNDS'",
+    "condition": "frozen 不成立 且 amount <= 0 不成立 且 amount > balance 成立",
+    "inputs": "{\"frozen\": false, \"amount\": 1, \"balance\": 0}",
+    "expected": "",
+    "rule": "",
+    "start": 20,
+    "end": 25,
+    "status": "待确认",
+    "file": "business.py",
+    "function": "withdraw",
+    "version": "upload:5:v3:cd3c11f2915821f1f8137038cc585563",
+    "origin": "rules",
+    "behavior": "return 'INSUFFICIENT_FUNDS'",
+    "suggestion": "",
+    "steps": [
+      {
+        "line": 20,
+        "test": "frozen",
+        "taken": false
+      },
+      {
+        "line": 22,
+        "test": "amount <= 0",
+        "taken": false
+      },
+      {
+        "line": 24,
+        "test": "amount > balance",
+        "taken": true
+      }
+    ],
+    "evidence": "    if frozen:\n        return \"FROZEN\"\n    if amount <= 0:\n        raise ValueError(\"INVALID_AMOUNT\")\n    if amount > balance:\n        return \"INSUFFICIENT_FUNDS\"",
+    "defect": null
+  },
+  {
+    "title": "路径 4 · return 'APPROVED'",
+    "condition": "frozen 不成立 且 amount <= 0 不成立 且 amount > balance 不成立",
+    "inputs": "{\"frozen\": false, \"amount\": 1, \"balance\": 1}",
+    "expected": "",
+    "rule": "",
+    "start": 20,
+    "end": 26,
+    "status": "待确认",
+    "file": "business.py",
+    "function": "withdraw",
+    "version": "upload:5:v3:cd3c11f2915821f1f8137038cc585563",
+    "origin": "rules",
+    "behavior": "return 'APPROVED'",
+    "suggestion": "",
+    "steps": [
+      {
+        "line": 20,
+        "test": "frozen",
+        "taken": false
+      },
+      {
+        "line": 22,
+        "test": "amount <= 0",
+        "taken": false
+      },
+      {
+        "line": 24,
+        "test": "amount > balance",
+        "taken": false
+      }
+    ],
+    "evidence": "    if frozen:\n        return \"FROZEN\"\n    if amount <= 0:\n        raise ValueError(\"INVALID_AMOUNT\")\n    if amount > balance:\n        return \"INSUFFICIENT_FUNDS\"\n    return \"APPROVED\"",
+    "defect": null
+  }
+]

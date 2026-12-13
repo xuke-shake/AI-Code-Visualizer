@@ -1,0 +1,87 @@
+[
+  {
+    "title": "路径 1 · return 'EXPIRED'",
+    "condition": "expired 成立",
+    "inputs": "{\"expired\": true, \"total\": 1}",
+    "expected": "缺乏业务预期建议",
+    "rule": "",
+    "start": 46,
+    "end": 47,
+    "status": "待确认",
+    "file": "business.py",
+    "function": "coupon",
+    "version": "upload:7:v3:cd3c11f2915821f1f8137038cc585563",
+    "origin": "assisted",
+    "behavior": "return 'EXPIRED'",
+    "suggestion": "缺乏业务预期建议",
+    "steps": [
+      {
+        "line": 46,
+        "test": "expired",
+        "taken": true
+      }
+    ],
+    "evidence": "    if expired:\n        return \"EXPIRED\"",
+    "defect": null
+  },
+  {
+    "title": "路径 2 · return 'BELOW_MINIMUM'",
+    "condition": "expired 不成立 且 total < 100 成立",
+    "inputs": "{\"expired\": false, \"total\": 99}",
+    "expected": "缺乏业务预期建议",
+    "rule": "",
+    "start": 46,
+    "end": 49,
+    "status": "待确认",
+    "file": "business.py",
+    "function": "coupon",
+    "version": "upload:7:v3:cd3c11f2915821f1f8137038cc585563",
+    "origin": "assisted",
+    "behavior": "return 'BELOW_MINIMUM'",
+    "suggestion": "缺乏业务预期建议",
+    "steps": [
+      {
+        "line": 46,
+        "test": "expired",
+        "taken": false
+      },
+      {
+        "line": 48,
+        "test": "total < 100",
+        "taken": true
+      }
+    ],
+    "evidence": "    if expired:\n        return \"EXPIRED\"\n    if total < 100:\n        return \"BELOW_MINIMUM\"",
+    "defect": null
+  },
+  {
+    "title": "路径 3 · return 'APPLIED'",
+    "condition": "expired 不成立 且 total < 100 不成立",
+    "inputs": "{\"expired\": false, \"total\": 100}",
+    "expected": "缺乏业务预期建议",
+    "rule": "",
+    "start": 46,
+    "end": 50,
+    "status": "待确认",
+    "file": "business.py",
+    "function": "coupon",
+    "version": "upload:7:v3:cd3c11f2915821f1f8137038cc585563",
+    "origin": "assisted",
+    "behavior": "return 'APPLIED'",
+    "suggestion": "缺乏业务预期建议",
+    "steps": [
+      {
+        "line": 46,
+        "test": "expired",
+        "taken": false
+      },
+      {
+        "line": 48,
+        "test": "total < 100",
+        "taken": false
+      }
+    ],
+    "evidence": "    if expired:\n        return \"EXPIRED\"\n    if total < 100:\n        return \"BELOW_MINIMUM\"\n    return \"APPLIED\"",
+    "defect": null
+  }
+]

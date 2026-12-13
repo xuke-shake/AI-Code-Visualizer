@@ -1,0 +1,87 @@
+[
+  {
+    "title": "路径 1 · return 'INVALID_QUANTITY'",
+    "condition": "quantity <= 0 成立",
+    "inputs": "{\"quantity\": 0, \"stock\": 1}",
+    "expected": "无效的数量",
+    "rule": "",
+    "start": 30,
+    "end": 31,
+    "status": "待确认",
+    "file": "business.py",
+    "function": "reserve",
+    "version": "upload:7:v3:cd3c11f2915821f1f8137038cc585563",
+    "origin": "assisted",
+    "behavior": "return 'INVALID_QUANTITY'",
+    "suggestion": "无效的数量",
+    "steps": [
+      {
+        "line": 30,
+        "test": "quantity <= 0",
+        "taken": true
+      }
+    ],
+    "evidence": "    if quantity <= 0:\n        return \"INVALID_QUANTITY\"",
+    "defect": null
+  },
+  {
+    "title": "路径 2 · return 'OUT_OF_STOCK'",
+    "condition": "quantity <= 0 不成立 且 quantity > stock 成立",
+    "inputs": "{\"quantity\": 1, \"stock\": 0}",
+    "expected": "库存不足",
+    "rule": "",
+    "start": 30,
+    "end": 33,
+    "status": "待确认",
+    "file": "business.py",
+    "function": "reserve",
+    "version": "upload:7:v3:cd3c11f2915821f1f8137038cc585563",
+    "origin": "assisted",
+    "behavior": "return 'OUT_OF_STOCK'",
+    "suggestion": "库存不足",
+    "steps": [
+      {
+        "line": 30,
+        "test": "quantity <= 0",
+        "taken": false
+      },
+      {
+        "line": 32,
+        "test": "quantity > stock",
+        "taken": true
+      }
+    ],
+    "evidence": "    if quantity <= 0:\n        return \"INVALID_QUANTITY\"\n    if quantity > stock:\n        return \"OUT_OF_STOCK\"",
+    "defect": null
+  },
+  {
+    "title": "路径 3 · return 'RESERVED'",
+    "condition": "quantity <= 0 不成立 且 quantity > stock 不成立",
+    "inputs": "{\"quantity\": 1, \"stock\": 1}",
+    "expected": "库存过多",
+    "rule": "",
+    "start": 30,
+    "end": 34,
+    "status": "待确认",
+    "file": "business.py",
+    "function": "reserve",
+    "version": "upload:7:v3:cd3c11f2915821f1f8137038cc585563",
+    "origin": "assisted",
+    "behavior": "return 'RESERVED'",
+    "suggestion": "库存过多",
+    "steps": [
+      {
+        "line": 30,
+        "test": "quantity <= 0",
+        "taken": false
+      },
+      {
+        "line": 32,
+        "test": "quantity > stock",
+        "taken": false
+      }
+    ],
+    "evidence": "    if quantity <= 0:\n        return \"INVALID_QUANTITY\"\n    if quantity > stock:\n        return \"OUT_OF_STOCK\"\n    return \"RESERVED\"",
+    "defect": null
+  }
+]
