@@ -96,6 +96,8 @@ export interface FileTreeNode {
 }
 
 export interface DiagramNodeSource {
+  nodeId?: string | null
+  codeVersion?: string | null
   fileId?: string | null
   symbolId?: string | null
   fileHash?: string | null
@@ -137,6 +139,20 @@ export interface TaskProgressEvent {
   status: TaskStatus
   message: string
   updatedAt: string
+}
+
+export interface TaskItem {
+  id: number
+  projectId: number
+  taskType: string
+  status: string
+  stage: string
+  progress: number
+  message: string | null
+  resultJson: Record<string, unknown> | null
+  retryOf: number | null
+  createdAt: string
+  finishedAt: string | null
 }
 
 export interface ExportResult {

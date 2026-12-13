@@ -32,6 +32,8 @@ interface BackendDiagram {
 }
 
 interface BackendNodeSource {
+  node_id?: string | null
+  code_version?: string | null
   file_id?: number | string | null
   symbol_id?: number | string | null
   file_hash?: string | null
@@ -74,6 +76,8 @@ function toDiagramDetail(data: BackendDiagram, generationMetadata?: GenerationMe
 
   Object.entries(data.node_mapping_json || {}).forEach(([label, value]) => {
     sourceMap[label] = {
+      nodeId: value.node_id ?? label,
+      codeVersion: value.code_version ?? value.file_hash ?? null,
       fileId: value.file_id == null ? null : String(value.file_id),
       symbolId: value.symbol_id == null ? null : String(value.symbol_id),
       fileHash: value.file_hash ?? null,
