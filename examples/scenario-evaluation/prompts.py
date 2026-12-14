@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parents[1] / "backend"))
-CODE = (ROOT / "source/business.py").read_text()
+CODE = (ROOT / "source/business.py").read_text(encoding="utf-8")
 
 
 def functions():
@@ -36,7 +36,7 @@ def prepare(group):
             )
         )
     (ROOT / "results" / (group + ".json")).write_text(
-        json.dumps(records, ensure_ascii=False, indent=2) + "\n"
+        json.dumps(records, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
 
 

@@ -10,7 +10,7 @@ OUT = ROOT / "results"
 
 
 def lookup(filename):
-    with (ROOT / filename).open() as fp:
+    with (ROOT / filename).open(encoding="utf-8", newline="") as fp:
         return {r["编号"]: r for r in csv.DictReader(fp, delimiter="\t")}
 
 
@@ -36,12 +36,18 @@ def independent_case(name, data):
 
 
 def score():
-    for line in (ROOT / "SHA256SUMS").read_text().splitlines():
+    for line in (ROOT / "SHA256SUMS").read_text(encoding="utf-8").splitlines():
         expected, path = line.split(maxsplit=1)
-        assert hashlib.sha256((ROOT / path).read_bytes()).hexdigest() == expected, path
+        # Git on Windows may checkout CRLF.  The frozen checksums describe the
+        # logical file contents (LF), so normalize only line endings here.
+        data = (ROOT / path).read_bytes().replace(b"\r\n", b"\n")
+        assert hashlib.sha256(data).hexdigest() == expected, path
     reference, review = lookup("reference.tsv"), lookup("review.tsv")
     assert len(reference) == 20 and reference.keys() == review.keys()
-    groups = [json.loads((OUT / f"{g}.raw.json").read_text()) for g in ("plain", "module", "direct")]
+    groups = [
+        json.loads((OUT / f"{g}.raw.json").read_text(encoding="utf-8"))
+        for g in ("plain", "module", "direct")
+    ]
     for group in groups:
         assert group["settings"] == groups[0]["settings"]
         assert group["model"] == groups[0]["model"] and group["revision"] == groups[0]["revision"]
@@ -54,8 +60,10 @@ def score():
         candidates = assisted_candidates(source, module[name])
         exports = {}
         for group in ("exports", "assisted"):
-            items = json.loads((OUT / group / f"{name}.json").read_text())
-            sections = (OUT / group / f"{name}.md").read_text().split("## 场景 ")[1:]
+            items = json.loads(
+                (OUT / group / f"{name}.json").read_text(encoding="utf-8")
+            )
+            sections = (OUT / group / f"{name}.md").read_text(encoding="utf-8").split("## 场景 ")[1:]
             assert len(items) == len(candidates) == len(sections)
             for item, markdown in zip(items, sections):
                 assert item["origin"] == ("rules" if group == "exports" else "assisted")
@@ -128,7 +136,7 @@ def score():
                 **{k: v for k, v in review[cid].items() if k != "编号"},
             )
         )
-    with (OUT / "comparison.tsv").open("w", newline="") as fp:
+    with (OUT / "comparison.tsv").open("w", encoding="utf-8", newline="") as fp:
         writer = csv.DictWriter(
             fp, fieldnames=comparisons[0].keys(), delimiter="\t", lineterminator="\n"
         )

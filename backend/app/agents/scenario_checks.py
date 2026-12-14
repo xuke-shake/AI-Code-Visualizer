@@ -13,7 +13,41 @@ OPS = {
     ast.GtE: operator.ge,
     ast.Eq: operator.eq,
     ast.NotEq: operator.ne,
+    ast.Is: operator.is_,
+    ast.IsNot: operator.is_not,
 }
+
+CONDITION_LIMIT = 1000
+
+
+def _name_constants(node, name):
+    """Collect literal comparands of comparisons that mention ``name``."""
+    if isinstance(node, ast.Compare):
+        operands = [node.left, *node.comparators]
+        if not any(isinstance(item, ast.Name) and item.id == name for item in operands):
+            return []
+        return [
+            item.value
+            for item in operands
+            if isinstance(item, ast.Constant)
+            and type(item.value) in (bool, int, str, type(None))
+        ]
+    if isinstance(node, ast.BoolOp):
+        return [value for part in node.values for value in _name_constants(part, name)]
+    if isinstance(node, ast.UnaryOp):
+        return _name_constants(node.operand, name)
+    return []
+
+
+def _mentions_name(node, name):
+    if isinstance(node, ast.Compare):
+        operands = [node.left, *node.comparators]
+        return any(isinstance(item, ast.Name) and item.id == name for item in operands)
+    if isinstance(node, ast.BoolOp):
+        return any(_mentions_name(part, name) for part in node.values)
+    if isinstance(node, ast.UnaryOp):
+        return _mentions_name(node.operand, name)
+    return False
 
 
 def predicate(node, values):
@@ -26,26 +60,48 @@ def predicate(node, values):
     if isinstance(node, ast.BoolOp):
         terms = (predicate(part, values) for part in node.values)
         return all(terms) if isinstance(node.op, ast.And) else any(terms)
-    if isinstance(node, ast.Compare) and len(node.ops) == 1:
-        return OPS[type(node.ops[0])](
-            predicate(node.left, values), predicate(node.comparators[0], values)
-        )
+    if isinstance(node, ast.Compare):
+        left = predicate(node.left, values)
+        for op, comparator in zip(node.ops, node.comparators):
+            # ``is`` for strings/large integers is implementation-dependent;
+            # only None/True/False have reliable singleton identity from JSON.
+            if isinstance(op, (ast.Is, ast.IsNot)) and not (
+                isinstance(comparator, ast.Constant)
+                and (comparator.value is None or type(comparator.value) is bool)
+            ):
+                raise ValueError("unsupported identity comparison")
+            right = predicate(comparator, values)
+            if not OPS[type(op)](left, right):
+                return False
+            left = right
+        return True
     raise ValueError("unsupported expression")
 
 
 def condition(path):
-    return (
+    text = (
         " 且 ".join(f"{s['test']} {'成立' if s['taken'] else '不成立'}" for s in path["steps"])
         or "直接进入函数"
     )
+    return text[:CONDITION_LIMIT]
 
 
-def signature(code):
+def signature(code, include_receiver=False):
     fn = ast.parse(textwrap.dedent(code)).body[0]
     args = fn.args
     if args.vararg or args.kwarg or args.posonlyargs:
         raise ValueError("unsupported signature")
-    return {a.arg: getattr(a.annotation, "id", "") for a in [*args.args, *args.kwonlyargs]}
+    positional = list(args.args)
+    # Methods receive self/cls from the call site; they are not user input for
+    # reaching a branch.  The receiver remains optional in validation so
+    # scenarios saved by earlier versions (which included it) keep working.
+    if (
+        not include_receiver
+        and positional
+        and positional[0].arg in {"self", "cls"}
+    ):
+        positional = positional[1:]
+    return {a.arg: getattr(a.annotation, "id", "") for a in [*positional, *args.kwonlyargs]}
 
 
 def tests(path):
@@ -68,6 +124,14 @@ def input_map(text, params):
         if params[key] in ("int", "bool", "str") and type(value).__name__ != params[key]:
             raise ValueError("parameter type mismatch")
     return values
+
+
+def input_values(code, text):
+    """Validate JSON input, accepting the legacy self/cls field for methods."""
+    try:
+        return input_map(text, signature(code))
+    except ValueError:
+        return input_map(text, signature(code, include_receiver=True))
 
 
 def issue(source, fields, login_code):
@@ -96,7 +160,7 @@ def issue(source, fields, login_code):
             return "当前条件与固定示例不一致，无法核对"
         return ""
     try:
-        values = input_map(fields["inputs"], signature(source["code"]))
+        values = input_values(source["code"], fields["inputs"])
         for node, step in tests(source):
             if bool(predicate(node, values)) != step["taken"]:
                 return "输入与第 %s 行的分支结果矛盾，请修改输入或选择其他场景" % step["line"]
@@ -110,22 +174,26 @@ def issue(source, fields, login_code):
 def boundary(path, text):
     """Compute integer transition points independently of the model's free-text label."""
     try:
-        values = input_map(text, signature(path["code"]))
+        values = input_values(path["code"], text)
         markers = []
         for expr, _ in tests(path):
-            if not isinstance(expr, ast.Compare) or len(expr.ops) != 1:
+            try:
+                original = bool(predicate(expr, values))
+            except (ValueError, TypeError, KeyError, RecursionError, SyntaxError):
                 continue
-            if not isinstance(expr.left, ast.Name) or not isinstance(expr.comparators[0], ast.Constant):
-                continue
-            name = expr.left.id
-            number, threshold = values[name], expr.comparators[0].value
-            if type(number) is int and type(threshold) is int:
-                compare = OPS[type(expr.ops[0])]
-                if any(
-                    compare(n, threshold) != compare(number, threshold)
-                    for n in (number - 1, number + 1)
-                ):
-                    markers.append(f"{name}={number}")
+            for name, number in values.items():
+                if type(number) is not int:
+                    continue
+                for candidate in (number - 1, number + 1):
+                    changed = dict(values)
+                    changed[name] = candidate
+                    try:
+                        different = bool(predicate(expr, changed)) != original
+                    except (ValueError, TypeError, KeyError, RecursionError, SyntaxError):
+                        continue
+                    if different:
+                        markers.append(f"{name}={number}")
+                        break
         return ",".join(sorted(set(markers)))
     except (ValueError, TypeError, KeyError, RecursionError, SyntaxError):
         return None
@@ -142,22 +210,22 @@ def witness(code, path):
         clauses = tests(path)
         domains = {}
         for name, kind in params.items():
-            nodes = [
-                node
-                for node, _ in clauses
-                if isinstance(node, ast.Compare)
-                and isinstance(node.left, ast.Name)
-                and node.left.id == name
-            ]
             limits = [
-                n.comparators[0].value for n in nodes if isinstance(n.comparators[0], ast.Constant)
+                value
+                for expr, _ in clauses
+                for value in _name_constants(expr, name)
             ]
-            if kind == "bool" or (not kind and not nodes):
+            compared = any(_mentions_name(expr, name) for expr, _ in clauses)
+            if kind == "bool" or (not kind and not compared):
                 options = [False, True]
             elif kind == "str" or (not kind and any(type(x) is str for x in limits)):
                 options = [*limits, "", "sample"]
             elif kind in ("int", ""):
                 options = [k + d for k in limits if type(k) is int for d in (0, -1, 1)]
+                if kind == "":
+                    options.extend(
+                        value for value in limits if value is None or type(value) is bool
+                    )
                 options += [1, 0, 2, -1]
             else:
                 return None

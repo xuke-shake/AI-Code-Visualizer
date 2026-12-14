@@ -50,6 +50,7 @@
 ```sh
 (cd examples/scenario-evaluation && shasum -a 256 -c SHA256SUMS)
 backend/.venv/bin/python examples/scenario-evaluation/score.py
+# Windows 上 Git 若检出为 CRLF，shasum -c 会因换行不同失败；score.py 会先按 LF 归一校验。
 (cd backend && .venv/bin/python -m pytest -q tests/test_scenarios.py)
 (cd frontend && npm test -- src/utils/scenarioExport.spec.ts)
 ```
