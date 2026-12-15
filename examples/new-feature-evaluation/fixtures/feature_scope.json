@@ -1,0 +1,57 @@
+{
+  "schema": "ai-code-visualizer/new-feature-evaluation/feature-scope/v1",
+  "branch": "semester-2",
+  "evaluated_branch_head": "55ea07f17fc118a8200a83a0297b276a03a09788",
+  "scope": "2026-11-24 以来 semester-2 上根据 open issue 完成的提交；按要求不把 55ea07f 的审查修复算作新功能。",
+  "commits": [
+    {
+      "sha": "f4ff39328741883c7a4661cadd947aca8372241f",
+      "date": "2026-11-24T23:00:04+08:00",
+      "subject": "Add control flow analysis and enhance dependency parsing",
+      "feature": "控制流与依赖/调用分析"
+    },
+    {
+      "sha": "6346dab8224724e09ddb3fc77725e1337dec1ebc",
+      "date": "2026-11-30T22:46:48+08:00",
+      "subject": "实现代码语义检索与源码文字问答",
+      "feature": "语义检索与源码问答（issue #8）"
+    },
+    {
+      "sha": "0b0efec4ccac021d663c42eaa687e48cee23af60",
+      "date": "2026-12-06T07:17:23+08:00",
+      "subject": "feat: 完善四类图点击源码定位、流程图步骤高亮与历史版本导出",
+      "feature": "图表源码定位、高亮与历史版本（issue #9）"
+    },
+    {
+      "sha": "e5038cf60afb8b74cb94609b119b0144f5e10b68",
+      "date": "2026-12-06T15:35:12+08:00",
+      "author_date": "2026-11-22T18:58:28+08:00",
+      "subject": "实现后台分析任务中心：后台执行、阶段记录、任务中心页面、超时/中断/重试",
+      "feature": "后台分析任务中心（issue #11）"
+    },
+    {
+      "sha": "b385c4a24e9bd9d393f420cb73b3b8abacb47634",
+      "date": "2026-12-08T05:29:14+08:00",
+      "subject": "feat: update frontend",
+      "feature": "前端问答、函数选择、历史图面板"
+    },
+    {
+      "sha": "c5512c5444a138ce9c23e5c1fdad89db768e90e3",
+      "date": "2026-12-11T15:24:37+08:00",
+      "subject": "B Complete business code and control flow analysis",
+      "feature": "业务代码/调用关系与控制流分析"
+    },
+    {
+      "sha": "637557d16a44c4bc32328ab3b66341a4cb6d92ab",
+      "date": "2026-12-13T23:36:31+08:00",
+      "subject": "实现业务测试场景生成、确认、保存与导出功能 (#12) (#13)",
+      "feature": "测试场景生成、确认、保存与导出（issue #12）"
+    }
+  ],
+  "excluded_new_feature_commit": {
+    "sha": "55ea07f17fc118a8200a83a0297b276a03a09788",
+    "subject": "完善了边界条件下的表现",
+    "reason": "按要求作为审查修复排除在新功能范围外；本轮评测仍运行在该分支 HEAD 上。"
+  },
+  "note": "背景任务提交 e5038cf 的作者日期为 2026-11-22、提交日期为 2026-12-06，GitHub 的 since=2026-11-24 查询返回了它；属于该轮新增功能，故单列并纳入验收。"
+}

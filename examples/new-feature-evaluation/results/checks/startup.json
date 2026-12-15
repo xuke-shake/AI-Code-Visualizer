@@ -1,0 +1,36 @@
+{
+  "schema": "ai-code-visualizer/new-feature-evaluation/startup-check/v1",
+  "observed_at": "2026-12-15T00:35:00Z",
+  "branch_head": "55ea07f17fc118a8200a83a0297b276a03a09788",
+  "backend": {
+    "url": "http://127.0.0.1:8000",
+    "health_http": 200,
+    "health": {"status": "ok", "app": "AI Code Visualizer Backend"},
+    "alembic_current": "20261213_0007 (head)",
+    "database": "isolated SQLite under the evaluator workspace; env DATABASE_URL",
+    "startup_command": "python -m uvicorn app.main:app --host 127.0.0.1 --port 8000",
+    "llm_env": {
+      "LLM_ENABLED": "model",
+      "LLM_BASE_URL": "http://127.0.0.1:11434/v1",
+      "LLM_MODEL": "qwen2.5-coder-3b-instruct"
+    }
+  },
+  "llm": {
+    "url": "http://127.0.0.1:11434/health",
+    "health_http": 200,
+    "health": {"status": "ok"}
+  },
+  "frontend": {
+    "url": "http://127.0.0.1:5173/",
+    "vite": "5.4.21",
+    "status": "ready",
+    "http": 200,
+    "startup_command": "npm run dev -- --host 127.0.0.1 --port 5173 --strictPort",
+    "env": "frontend/.env copied from .env.example (VITE_ENABLE_MOCK=false)"
+  },
+  "manual_browser_click_through": false,
+  "notes": [
+    "根 README 的数据库迁移终点文字仍为旧版本；实际 alembic upgrade head 和 alembic current 使用 20261213_0007。",
+    "本轮通过进程环境变量注入模型配置，没有把真实模型密钥写入仓库。"
+  ]
+}

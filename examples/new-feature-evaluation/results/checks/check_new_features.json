@@ -1,0 +1,198 @@
+{
+  "schema": "ai-code-visualizer/new-feature-evaluation/check/v1",
+  "finished_at": "2026-12-15T00:32:56Z",
+  "info": {
+    "user_email": "eval-checks-1797294734-208061@example.com",
+    "project_id": 21,
+    "version1": "upload:22:v3:c292bf30ee86171f602f997fc1cadc1f"
+  },
+  "passed": 6,
+  "failed": 4,
+  "operations": [
+    {
+      "name": "call_relationships",
+      "pass": true,
+      "expected": "order_service 的 12 条人工调用均可在 relationships 中定位",
+      "actual": "expected=12 found=12 total=12",
+      "details": {
+        "missing": []
+      }
+    },
+    {
+      "name": "qa_evidence_and_history",
+      "pass": true,
+      "expected": "A02 回答含 EXPIRED，证据覆盖 payment.py::discount_status，GET 记录可恢复",
+      "actual": "status=answered evidence_ok=True answer='[1] 和 [7] 表明 `discount_status` 函数在优惠券过期时会返回 \"EXPIRED\"。'",
+      "details": {
+        "record_id": 36,
+        "evidence": [
+          {
+            "file": "payment.py",
+            "start_line": 26,
+            "end_line": 28,
+            "symbol": "quote_order",
+            "score": 0.3514,
+            "content": "def quote_order(expired: bool, total: int):\n    \"\"\"报价时检查优惠券状态。\"\"\"\n    return discount_status(expired, total)",
+            "revision": "upload:22:v3:c292bf30ee86171f602f997fc1cadc1f",
+            "sources": [
+              "keyword",
+              "semantic"
+            ]
+          },
+          {
+            "file": "payment.py",
+            "start_line": 1,
+            "end_line": 28,
+            "symbol": null,
+            "score": 0.2631578947368421,
+            "content": "def payment_status(paid: bool, cancelled: bool):\n    \"\"\"判断订单支付状态。\"\"\"\n    if paid:\n        return \"ALREADY_PAID\"\n    if cancelled:\n        return \"CANCELLED\"\n    return \"PAID\"\n\n\ndef discount_status(expired: bool, total: int):\n    \"\"\"检查优惠券状态与订单金额。\"\"\"\n    if expired:\n        return \"EXPIRED\"\n    if total < 100:\n        return \"BELOW_MINIMUM\"\n    return \"APPLIED\"\n\n\ndef shipping_status(weight: int):\n    \"\"\"检查包裹是否可以发货。\"\"\"\n    if weight > 20:\n        raise ValueError(\"TOO_HEAVY\")\n    return \"STANDARD\"\n\n\ndef quote_order(expired: bool, total: int):\n    \"\"\"报价时检查优惠券状态。\"\"\"\n    return discount_status(expired, total)",
+            "revision": "upload:22:v3:c292bf30ee86171f602f997fc1cadc1f",
+            "sources": [
+              "keyword",
+              "semantic"
+            ]
+          },
+          {
+            "file": "payment.py",
+            "start_line": 10,
+            "end_line": 16,
+            "symbol": "discount_status",
+            "score": 0.2631578947368421,
+            "content": "def discount_status(expired: bool, total: int):\n    \"\"\"检查优惠券状态与订单金额。\"\"\"\n    if expired:\n        return \"EXPIRED\"\n    if total < 100:\n        return \"BELOW_MINIMUM\"\n    return \"APPLIED\"",
+            "revision": "upload:22:v3:c292bf30ee86171f602f997fc1cadc1f",
+            "sources": [
+              "keyword",
+              "semantic"
+            ]
+          },
+          {
+            "file": "reports.py",
+            "start_line": 1,
+            "end_line": 27,
+            "symbol": null,
+            "score": 0.2631578947368421,
+            "content": "from checkout import checkout_order\nfrom payment import discount_status, payment_status\n\n\ndef describe_payment(paid: bool, cancelled: bool):\n    \"\"\"返回支付状态的业务说明。\"\"\"\n    return payment_status(paid, cancelled)\n\n\ndef report_order(paid: bool, cancelled: bool, expired: bool, total: int):\n    \"\"\"汇总支付状态与优惠券状态。\"\"\"\n    pay = payment_status(paid, cancelled)\n    coupon = discount_status(expired, total)\n    return f\"{pay}/{coupon}\"\n\n\ndef run_checkout(\n    paid: bool,\n    cancelled: bool,\n    expired: bool,\n    total: int,\n    quantity: int,\n    stock: int,\n    weight: int,\n):\n    \"\"\"执行完整订单结算。\"\"\"\n    return checkout_order(paid, cancelled, expired, total, quantity, stock, weight)",
+            "revision": "upload:22:v3:c292bf30ee86171f602f997fc1cadc1f",
+            "sources": [
+              "keyword"
+            ]
+          },
+          {
+            "file": "reports.py",
+            "start_line": 10,
+            "end_line": 14,
+            "symbol": "report_order",
+            "score": 0.21052631578947367,
+            "content": "def report_order(paid: bool, cancelled: bool, expired: bool, total: int):\n    \"\"\"汇总支付状态与优惠券状态。\"\"\"\n    pay = payment_status(paid, cancelled)\n    coupon = discount_status(expired, total)\n    return f\"{pay}/{coupon}\"",
+            "revision": "upload:22:v3:c292bf30ee86171f602f997fc1cadc1f",
+            "sources": [
+              "keyword",
+              "semantic"
+            ]
+          },
+          {
+            "file": "checkout.py",
+            "start_line": 1,
+            "end_line": 27,
+            "symbol": null,
+            "score": 0.15789473684210525,
+            "content": "from inventory import stock_status\nfrom payment import discount_status, payment_status, shipping_status\n\n\ndef checkout_order(\n    paid: bool,\n    cancelled: bool,\n    expired: bool,\n    total: int,\n    quantity: int,\n    stock: int,\n    weight: int,\n):\n    \"\"\"结算订单时依次检查支付、优惠券、库存和物流。\"\"\"\n    pay = payment_status(paid, cancelled)\n    if pay != \"PAID\":\n        return pay\n    coupon = discount_status(expired, total)\n    if coupon != \"APPLIED\":\n        return coupon\n    stock_result = stock_status(quantity, stock)\n    if stock_result != \"RESERVED\":\n        return stock_result\n    shipping = shipping_status(weight)\n    if shipping != \"STANDARD\":\n        return shipping\n    return \"CHECKOUT_OK\"",
+            "revision": "upload:22:v3:c292bf30ee86171f602f997fc1cadc1f",
+            "sources": [
+              "keyword"
+            ]
+          },
+          {
+            "file": "checkout.py",
+            "start_line": 5,
+            "end_line": 27,
+            "symbol": "checkout_order",
+            "score": 0.15789473684210525,
+            "content": "def checkout_order(\n    paid: bool,\n    cancelled: bool,\n    expired: bool,\n    total: int,\n    quantity: int,\n    stock: int,\n    weight: int,\n):\n    \"\"\"结算订单时依次检查支付、优惠券、库存和物流。\"\"\"\n    pay = payment_status(paid, cancelled)\n    if pay != \"PAID\":\n        return pay\n    coupon = discount_status(expired, total)\n    if coupon != \"APPLIED\":\n        return coupon\n    stock_result = stock_status(quantity, stock)\n    if stock_result != \"RESERVED\":\n        return stock_result\n    shipping = shipping_status(weight)\n    if shipping != \"STANDARD\":\n        return shipping\n    return \"CHECKOUT_OK\"",
+            "revision": "upload:22:v3:c292bf30ee86171f602f997fc1cadc1f",
+            "sources": [
+              "keyword"
+            ]
+          },
+          {
+            "file": "inventory.py",
+            "start_line": 8,
+            "end_line": 10,
+            "symbol": "restock",
+            "score": 0.1302,
+            "content": "def restock(quantity: int, stock: int):\n    \"\"\"补货时检查库存状态。\"\"\"\n    return stock_status(quantity, stock)",
+            "revision": "upload:22:v3:c292bf30ee86171f602f997fc1cadc1f",
+            "sources": [
+              "semantic"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "qa_insufficient_prompt",
+      "pass": true,
+      "expected": "A08 明确提示源码不足",
+      "actual": "status=answered marker=无法从 answer='[1] 根据代码证据，`main.py` 文件中定义了 `main_demo` 和 `checkout_demo` 函数，但没有直接提供关于新订单数量的信息。因'",
+      "details": {
+        "record_id": 37
+      }
+    },
+    {
+      "name": "scenario_edit_confirm_save",
+      "pass": true,
+      "expected": "生成 3 条草稿；确认后重新读取仍为已确认；改关键字段后回到待确认",
+      "actual": "added=3 confirm_http=200 confirmed_after=True confirmed_after_edit=False",
+      "details": {
+        "scenario_id": 77
+      }
+    },
+    {
+      "name": "background_task_result_view",
+      "pass": true,
+      "expected": "async 分析返回任务号，任务记录和结果图可查询",
+      "actual": "task=36 status=success diagram=14 listed=True",
+      "details": null
+    },
+    {
+      "name": "old_diagram_after_source_change",
+      "pass": true,
+      "expected": "源码换版后旧图仍可读取、内容不变且标为过期；旧图仍可导出 Markdown",
+      "actual": "version_changed=True old_stable=True export=http=200 bytes=1602",
+      "details": {
+        "version1": "upload:22:v3:c292bf30ee86171f602f997fc1cadc1f",
+        "version2": "upload:23:v3:a1b0959c6a8e3241b512633371eeb6a7",
+        "diagram1": 14,
+        "diagram2": 15
+      }
+    },
+    {
+      "name": "history_list_and_switch",
+      "pass": false,
+      "expected": "GET /api/projects/{id}/diagrams 返回两版历史，可按旧图 ID 切换",
+      "actual": "http=404 data=NoneType contains_both=False",
+      "details": null
+    },
+    {
+      "name": "frontend_qa_contract",
+      "pass": false,
+      "expected": "前端 QaPanel 使用的接口应可调用",
+      "actual": "POST /api/projects/21/ask -> HTTP 404",
+      "details": null
+    },
+    {
+      "name": "frontend_qa_response_contract",
+      "pass": false,
+      "expected": "frontend/src/api/analysis.ts 使用后端 /questions 和 evidence 字段",
+      "actual": "uses /ask or evidences",
+      "details": null
+    },
+    {
+      "name": "frontend_task_center_route",
+      "pass": false,
+      "expected": "前端提供任务中心路由",
+      "actual": "route /tasks missing",
+      "details": null
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+id	project	type	mentions_function	tokens_pass	insufficient_marker	plain_answer	error
+A01	order_service	grounded	True	True	None	根据项目源码，`payment_status` 在 `paid=True`、`cancelled=True` 时返回 `ALREADY_PAID`。  依据所在的文件和函数：`payment.py` 中的 `payment_status` 函数。	
+A02	order_service	grounded	False	True	None	"优惠券已过期时，优惠券状态检查返回的字符串是 ""EXPIRED""。  依据：文件 `payment.py` 中的 `discount_status` 函数，当 `expired` 为 `True` 时，函数返回 ""EXPIRED""。"	
+A03	order_service	grounded	True	False	None	"在 `expired=False`、`total=99` 时，`discount_status` 返回 `""APPLIED""`。  依据：文件 `payment.py` 中的 `discount_status` 函数，当 `expired=False` 且 `total=99` 时，函数返回 `""APPLIED""`。"	
+A04	order_service	grounded	False	True	None	"依据文件 `checkout.py` 中的 `checkout_order` 函数，当包裹重量为 21 时，发货检查会产生以下结果：  ```python ""TOO_HEAVY"" ```  依据：文件 `checkout.py` 中的 `shipping_status` 函数，当包裹重量超过 20 时，会抛出 `ValueError(""TOO_HEAVY"")`。"	
+A05	order_service	grounded	False	True	None	"根据提供的源码，当订单数量为 5、库存为 3 时，库存检查返回的状态是 ""OUT_OF_STOCK""。  依据所在的文件和函数： - 文件：inventory.py - 函数：stock_status(quantity: int, stock: int)"	
+A06	order_service	grounded	True	False	None	调用 `quote_order(expired=True, total=200)` 会返回 `'APPLIED'`。  依据：文件 `payment.py` 中的 `discount_status` 函数，当 `expired` 为 `True` 且 `total` 大于等于 100 时，返回 `'APPLIED'`。	
+A07	order_service	grounded	False	True	None	"根据提供的源码，补货时传入数量 5、库存 3，库存检查最终会得到 ""OUT_OF_STOCK"" 状态。  依据文件 `inventory.py` 中的 `stock_status` 函数，当订单数量（5）大于库存（3）时，函数返回 ""OUT_OF_STOCK""。"	
+A08	order_service	insufficient	False	None	None	本周会有1个新订单。  依据：文件 `main.py` 中的 `checkout_demo` 函数调用 `run_checkout` 函数，传入参数 `paid=False, cancelled=False, expired=False, total=120, quantity=1, stock=5, weight=3`。这表示本周有一个新订单，没有被支付、取消或过期，订单金额为120元，订单数量为1，库存为5，重量为3。	
+A09	order_service	insufficient	False	None	没有提供	根据提供的源码，当前生产数据库里有多少条订单的信息并没有直接给出。源码中只包含了一些订单结算和库存管理的函数，但没有提供关于订单数量的统计或查询功能。  因此，无法直接从源码中得出当前生产数据库里有多少条订单的信息。	
+A10	order_service	insufficient	False	None	证据不足	证据不足。源码中没有直接提到订单服务是否支持分期付款。	
+B01	library_service	grounded	True	False	None	"根据源码，`borrow_status` 在 `available=False`、`active=False` 时返回 `""NO_COPY""`。  依据所在的文件和函数是 `loans.py` 中的 `borrow_status` 函数。"	
+B02	library_service	grounded	False	True	None	"根据项目源码，当会员有效但图书没有可借库存时，借阅状态返回 ""NO_COPY""。  依据所在的文件和函数：`loans.py` 中的 `borrow_status` 函数。"	
+B03	library_service	grounded	True	False	None	"在 `days_late=-1` 和 `lost=False` 的情况下，`fine_status` 函数会返回 `""NO_FINE""`。这是因为在 `loans.py` 文件中的 `fine_status` 函数中，当 `days_late` 小于 0 时，会抛出一个 `ValueError`，而不是返回 `""NO_FINE""`。因此，`days_late=-1` 和 `lost=False` 的情况下，`fine_status` 函数不会处理这种情况，而是会抛出异常。"	
+B04	library_service	grounded	False	False	None	"根据项目源码，当图书丢失且逾期天数为 0 时，罚款状态返回 ""NO_FINE""。  依据所在的文件和函数是：`loans.py` 中的 `fine_status` 函数。"	
+B05	library_service	grounded	False	True	None	"根据项目源码，当会员逾期 3 天且图书未丢失时，罚款状态返回 ""FINE""。  依据所在的文件和函数是：`loans.py` 中的 `fine_status` 函数。"	
+B06	library_service	grounded	True	True	None	根据源码，`reservation_status` 在 `requested=2`、`available=2` 时返回 `RESERVED`。  依据所在的文件和函数： - 文件：`loans.py` - 函数：`reservation_status(requested: int, available: int)`	
+B07	library_service	grounded	False	True	None	"预约数量为 0 时，预约状态返回 ""INVALID_QUANTITY""。  依据所在的文件和函数：`loans.py` 中的 `reservation_status` 函数。"	
+B08	library_service	grounded	True	True	None	`borrow_flow` 调用了 `loans` 模块中的 `borrow_status` 函数来决定借阅状态。具体来说，`borrow_flow` 函数在 `service.py` 文件中定义，而 `borrow_status` 函数在 `loans.py` 文件中定义。	
+B09	library_service	insufficient	False	None	None	"系统会给逾期会员发送以下短信提醒：  1. **借阅状态**：如果会员已借阅且未激活，系统会发送短信提醒会员其借阅状态为 ""INACTIVE_MEMBER""。 2. **罚款状态**：如果会员已借阅且未归还，系统会发送短信提醒会员其罚款状态为 ""NO_FINE""。 3. **预约状态**：如果会员已预约且未满足条件，系统会发送短信提醒会员其预约状态为 ""WAITLIST""。  这些短信提醒是通过 `member_summary` 函数在 `worker.py` 文件中生成的，该函数汇总了借阅、罚款和预约的结果，并根据这些结果生成相应的短信内容。"	
+B10	library_service	insufficient	False	None	无法回答	根据提供的源码，无法直接计算图书馆下周会新增多少本新书。源码中没有包含任何与书籍新增数量相关的逻辑或数据。因此，无法回答这个问题。	

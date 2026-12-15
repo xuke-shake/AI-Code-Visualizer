@@ -1,0 +1,58 @@
+{
+  "schema": "ai-code-visualizer/new-feature-evaluation/fault-check/v1",
+  "finished_at": "2026-12-15T00:34:07.239707+00:00",
+  "database": "C:\\Users\\SoDa Coda\\Documents\\deepseek-harness\\default-workspace\\.acceptance-work\\faults-1797294801\\faults.db",
+  "operations": [
+    {
+      "name": "migration",
+      "pass": true,
+      "detail": "exit=0",
+      "at": "2026-12-15T00:33:23.038948+00:00"
+    },
+    {
+      "name": "project_setup",
+      "pass": true,
+      "detail": "project=1 version=upload:1:v3:c292bf30ee86171f602f997fc1cadc1f",
+      "at": "2026-12-15T00:33:27.207760+00:00"
+    },
+    {
+      "name": "timeout",
+      "pass": true,
+      "detail": "task=2 status=failed stage=timeout message=任务执行超时，已停止等待，可手动重试",
+      "at": "2026-12-15T00:33:31.992642+00:00"
+    },
+    {
+      "name": "interrupt_task_started",
+      "pass": true,
+      "detail": "task=3 status_before_kill=pending",
+      "at": "2026-12-15T00:33:35.729957+00:00"
+    },
+    {
+      "name": "interruption_after_restart",
+      "pass": true,
+      "detail": "task=3 status=failed stage=interrupted message=程序重启导致任务中断，请手动重试",
+      "at": "2026-12-15T00:33:40.369770+00:00"
+    },
+    {
+      "name": "task_refresh_persistence",
+      "pass": true,
+      "detail": "listed=[3, 2, 1]",
+      "at": "2026-12-15T00:33:40.402866+00:00"
+    },
+    {
+      "name": "retry",
+      "pass": true,
+      "detail": "original=2 status=failed retry=4 retry_status=success retry_of=2",
+      "at": "2026-12-15T00:33:52.491312+00:00"
+    },
+    {
+      "name": "qa_model_failure",
+      "pass": true,
+      "detail": "http=200 status=failed reason=LLM 调用失败: Error code: 502",
+      "at": "2026-12-15T00:34:07.121894+00:00"
+    }
+  ],
+  "passed": 8,
+  "failed": 0,
+  "unexpected_error": null
+}

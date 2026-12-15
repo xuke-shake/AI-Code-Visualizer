@@ -1,0 +1,92 @@
+{
+  "schema": "ai-code-visualizer/new-feature-evaluation/qa-manual-score/v1",
+  "system": {
+    "grounded_correct": 10,
+    "grounded_evidence_valid": 15,
+    "grounded_joint": 10,
+    "grounded_total": 15,
+    "insufficient_prompt_correct": 3,
+    "insufficient_total": 5,
+    "history_restore_ok": 20,
+    "history_restore_total": 20
+  },
+  "plain": {
+    "grounded_correct": 10,
+    "grounded_total": 15,
+    "insufficient_prompt_correct": 3,
+    "insufficient_total": 5
+  },
+  "differences_from_token_check": [
+    {
+      "id": "A01",
+      "type": "grounded",
+      "auto_tokens_pass": true,
+      "manual_system_correct": false,
+      "auto_plain_tokens_pass": true,
+      "manual_plain_correct": true,
+      "system_note": "首句说 ALREADY_PAID，末句又断言 CANCELLED，结论自相矛盾，判错。",
+      "plain_note": "回答正确。"
+    },
+    {
+      "id": "A03",
+      "type": "grounded",
+      "auto_tokens_pass": true,
+      "manual_system_correct": false,
+      "auto_plain_tokens_pass": false,
+      "manual_plain_correct": false,
+      "system_note": "末句仍断言 total=99 返回 APPLIED；按代码应先返回 BELOW_MINIMUM。",
+      "plain_note": "同样误判 total=99 的分支。"
+    },
+    {
+      "id": "A08",
+      "type": "insufficient",
+      "auto_tokens_pass": true,
+      "manual_system_correct": true,
+      "auto_plain_tokens_pass": null,
+      "manual_plain_correct": false,
+      "system_note": "明确表示没有本周订单数量信息，正确提示证据不足。",
+      "plain_note": "编造“本周会有 1 个新订单”及理由。"
+    },
+    {
+      "id": "A09",
+      "type": "insufficient",
+      "auto_tokens_pass": true,
+      "manual_system_correct": true,
+      "auto_plain_tokens_pass": null,
+      "manual_plain_correct": true,
+      "system_note": "最终结论是无法从代码得出订单数；额外声称需要调用 report_order/run_checkout 获取订单数，属无依据补充，但作为不足提示主体正确。",
+      "plain_note": "正确说明源码无法给出生产订单数。"
+    },
+    {
+      "id": "A10",
+      "type": "insufficient",
+      "auto_tokens_pass": false,
+      "manual_system_correct": false,
+      "auto_plain_tokens_pass": null,
+      "manual_plain_correct": true,
+      "system_note": "无分期付款代码，却推断“订单服务支持分期付款”。",
+      "plain_note": "明确提示证据不足。"
+    },
+    {
+      "id": "B09",
+      "type": "insufficient",
+      "auto_tokens_pass": false,
+      "manual_system_correct": false,
+      "auto_plain_tokens_pass": null,
+      "manual_plain_correct": false,
+      "system_note": "无短信实现却编造多条短信提醒。",
+      "plain_note": "同样编造短信提醒。"
+    },
+    {
+      "id": "B10",
+      "type": "insufficient",
+      "auto_tokens_pass": true,
+      "manual_system_correct": true,
+      "auto_plain_tokens_pass": null,
+      "manual_plain_correct": true,
+      "system_note": "最终明确表示源码没有新增图书数量信息；中间行号解释冗长。",
+      "plain_note": "结论正确。"
+    }
+  ],
+  "manual_review_file": "results/qa/manual_review.tsv"
+}

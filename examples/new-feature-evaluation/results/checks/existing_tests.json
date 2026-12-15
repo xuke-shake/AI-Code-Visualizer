@@ -1,0 +1,17 @@
+{
+  "schema": "ai-code-visualizer/new-feature-evaluation/existing-tests/v1",
+  "recorded_at": "2026-12-15T00:42:28Z",
+  "branch_head": "55ea07f17fc118a8200a83a0297b276a03a09788",
+  "backend": {
+    "command": "python -m pytest tests -q",
+    "result": "475 passed, 1 skipped, 713 warnings",
+    "duration_seconds": 493.86,
+    "exit_code": 0
+  },
+  "frontend": {
+    "test": {"command": "npm test", "result": "18 test files passed, 65 tests passed", "exit_code": 0},
+    "check": {"command": "npm run check", "result": "vue-tsc -b passed", "exit_code": 0},
+    "lint": {"command": "npm run lint", "result": "0 errors, 1 warning (TaskCenterView.vue:150 attribute order)", "exit_code": 0},
+    "build": {"command": "npm run build", "result": "built in 36.19s; existing large chunk warning", "exit_code": 0}
+  }
+}

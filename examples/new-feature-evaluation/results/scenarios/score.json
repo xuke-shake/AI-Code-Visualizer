@@ -1,0 +1,894 @@
+{
+  "schema": "ai-code-visualizer/new-feature-evaluation/scenario-score/v1",
+  "mode_results": {
+    "rules": {
+      "total_references": 20,
+      "generated_rows": 20,
+      "matched_rows": 20,
+      "condition_and_result_correct": 20,
+      "matched_evidence_valid": 20,
+      "generated_evidence_valid": 20,
+      "extra_generated_rows": 0,
+      "extra_evidence_valid": 0,
+      "items": [
+        {
+          "id": "S01",
+          "project": "order_service",
+          "function": "payment_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S02",
+          "project": "order_service",
+          "function": "payment_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S03",
+          "project": "order_service",
+          "function": "payment_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S04",
+          "project": "order_service",
+          "function": "discount_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S05",
+          "project": "order_service",
+          "function": "discount_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S06",
+          "project": "order_service",
+          "function": "discount_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S07",
+          "project": "order_service",
+          "function": "stock_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S08",
+          "project": "order_service",
+          "function": "stock_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S09",
+          "project": "order_service",
+          "function": "shipping_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S10",
+          "project": "order_service",
+          "function": "shipping_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S11",
+          "project": "library_service",
+          "function": "borrow_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S12",
+          "project": "library_service",
+          "function": "borrow_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S13",
+          "project": "library_service",
+          "function": "borrow_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S14",
+          "project": "library_service",
+          "function": "fine_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S15",
+          "project": "library_service",
+          "function": "fine_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S16",
+          "project": "library_service",
+          "function": "fine_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S17",
+          "project": "library_service",
+          "function": "fine_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S18",
+          "project": "library_service",
+          "function": "reservation_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S19",
+          "project": "library_service",
+          "function": "reservation_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S20",
+          "project": "library_service",
+          "function": "reservation_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        }
+      ],
+      "extras": []
+    },
+    "assisted": {
+      "total_references": 20,
+      "generated_rows": 20,
+      "matched_rows": 20,
+      "condition_and_result_correct": 20,
+      "matched_evidence_valid": 20,
+      "generated_evidence_valid": 20,
+      "extra_generated_rows": 0,
+      "extra_evidence_valid": 0,
+      "items": [
+        {
+          "id": "S01",
+          "project": "order_service",
+          "function": "payment_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S02",
+          "project": "order_service",
+          "function": "payment_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S03",
+          "project": "order_service",
+          "function": "payment_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S04",
+          "project": "order_service",
+          "function": "discount_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S05",
+          "project": "order_service",
+          "function": "discount_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S06",
+          "project": "order_service",
+          "function": "discount_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S07",
+          "project": "order_service",
+          "function": "stock_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S08",
+          "project": "order_service",
+          "function": "stock_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S09",
+          "project": "order_service",
+          "function": "shipping_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S10",
+          "project": "order_service",
+          "function": "shipping_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S11",
+          "project": "library_service",
+          "function": "borrow_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S12",
+          "project": "library_service",
+          "function": "borrow_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S13",
+          "project": "library_service",
+          "function": "borrow_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S14",
+          "project": "library_service",
+          "function": "fine_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S15",
+          "project": "library_service",
+          "function": "fine_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S16",
+          "project": "library_service",
+          "function": "fine_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S17",
+          "project": "library_service",
+          "function": "fine_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S18",
+          "project": "library_service",
+          "function": "reservation_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S19",
+          "project": "library_service",
+          "function": "reservation_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        },
+        {
+          "id": "S20",
+          "project": "library_service",
+          "function": "reservation_status",
+          "matched": true,
+          "condition_and_result_correct": true,
+          "evidence_valid": true,
+          "evidence_reasons": []
+        }
+      ],
+      "extras": []
+    }
+  },
+  "plain": {
+    "parsed": [
+      {
+        "project": "order_service",
+        "function": "payment_status",
+        "parse_error": null,
+        "response": [
+          {
+            "trigger_condition": "paid is True",
+            "inputs": {
+              "paid": true,
+              "cancelled": false
+            },
+            "behavior": "return 'ALREADY_PAID'",
+            "evidence_start": 1,
+            "evidence_end": 1,
+            "steps": [
+              {
+                "line": 1,
+                "test": "paid is True",
+                "taken": true
+              }
+            ]
+          },
+          {
+            "trigger_condition": "cancelled is True",
+            "inputs": {
+              "paid": false,
+              "cancelled": true
+            },
+            "behavior": "return 'CANCELLED'",
+            "evidence_start": 1,
+            "evidence_end": 1,
+            "steps": [
+              {
+                "line": 1,
+                "test": "cancelled is True",
+                "taken": true
+              }
+            ]
+          },
+          {
+            "trigger_condition": "paid is False and cancelled is False",
+            "inputs": {
+              "paid": false,
+              "cancelled": false
+            },
+            "behavior": "return 'PAID'",
+            "evidence_start": 1,
+            "evidence_end": 1,
+            "steps": [
+              {
+                "line": 1,
+                "test": "paid is False and cancelled is False",
+                "taken": true
+              }
+            ]
+          },
+          {
+            "trigger_condition": "paid is True and cancelled is True",
+            "inputs": {
+              "paid": true,
+              "cancelled": true
+            },
+            "behavior": "return 'ALREADY_PAID'",
+            "evidence_start": 1,
+            "evidence_end": 1,
+            "steps": [
+              {
+                "line": 1,
+                "test": "paid is True",
+                "taken": true
+              }
+            ]
+          }
+        ],
+        "messages": [
+          {
+            "role": "system",
+            "content": "你是软件测试工程师。只依据给出的函数源码工作。"
+          },
+          {
+            "role": "user",
+            "content": "请只根据下面的 Python 函数源码生成正常和失败测试场景。不要执行代码，不要补充源码之外的业务规则。\n覆盖所有可到达的正常、失败、提前返回和明确报错分支。\n请只输出 JSON 数组，不要 Markdown 代码块或解释。每个对象包含字段：\ntrigger_condition（字符串）、inputs（参数对象）、behavior（字符串，例如 return 'X' 或 raise ValueError('Y')）、\nevidence_start（整数）、evidence_end（整数）、steps（数组，每项含 line、test、taken）。\nsteps.test 使用源码条件表达式，taken 为布尔值，line 为文件中的绝对行号。\n\n文件：payment.py\n函数：payment_status\n函数定义起始行号：1\n源码：\ndef payment_status(paid: bool, cancelled: bool):\n    \"\"\"判断订单支付状态。\"\"\"\n    if paid:\n        return \"ALREADY_PAID\"\n    if cancelled:\n        return \"CANCELLED\"\n    return \"PAID\""
+          }
+        ]
+      },
+      {
+        "project": "order_service",
+        "function": "discount_status",
+        "parse_error": "Expecting value: line 5 column 24 (char 106)",
+        "response": null,
+        "messages": [
+          {
+            "role": "system",
+            "content": "你是软件测试工程师。只依据给出的函数源码工作。"
+          },
+          {
+            "role": "user",
+            "content": "请只根据下面的 Python 函数源码生成正常和失败测试场景。不要执行代码，不要补充源码之外的业务规则。\n覆盖所有可到达的正常、失败、提前返回和明确报错分支。\n请只输出 JSON 数组，不要 Markdown 代码块或解释。每个对象包含字段：\ntrigger_condition（字符串）、inputs（参数对象）、behavior（字符串，例如 return 'X' 或 raise ValueError('Y')）、\nevidence_start（整数）、evidence_end（整数）、steps（数组，每项含 line、test、taken）。\nsteps.test 使用源码条件表达式，taken 为布尔值，line 为文件中的绝对行号。\n\n文件：payment.py\n函数：discount_status\n函数定义起始行号：10\n源码：\ndef discount_status(expired: bool, total: int):\n    \"\"\"检查优惠券状态与订单金额。\"\"\"\n    if expired:\n        return \"EXPIRED\"\n    if total < 100:\n        return \"BELOW_MINIMUM\"\n    return \"APPLIED\""
+          }
+        ]
+      },
+      {
+        "project": "order_service",
+        "function": "stock_status",
+        "parse_error": null,
+        "response": [
+          {
+            "trigger_condition": "quantity > stock",
+            "inputs": {
+              "quantity": 10,
+              "stock": 5
+            },
+            "behavior": "return 'OUT_OF_STOCK'",
+            "evidence_start": 1,
+            "evidence_end": 1,
+            "steps": [
+              {
+                "line": 1,
+                "test": "quantity > stock",
+                "taken": true
+              }
+            ]
+          },
+          {
+            "trigger_condition": "quantity <= stock",
+            "inputs": {
+              "quantity": 5,
+              "stock": 10
+            },
+            "behavior": "return 'RESERVED'",
+            "evidence_start": 1,
+            "evidence_end": 1,
+            "steps": [
+              {
+                "line": 1,
+                "test": "quantity <= stock",
+                "taken": true
+              }
+            ]
+          },
+          {
+            "trigger_condition": "quantity > stock",
+            "inputs": {
+              "quantity": 10,
+              "stock": 10
+            },
+            "behavior": "return 'OUT_OF_STOCK'",
+            "evidence_start": 1,
+            "evidence_end": 1,
+            "steps": [
+              {
+                "line": 1,
+                "test": "quantity > stock",
+                "taken": true
+              }
+            ]
+          },
+          {
+            "trigger_condition": "quantity <= stock",
+            "inputs": {
+              "quantity": 10,
+              "stock": 10
+            },
+            "behavior": "return 'RESERVED'",
+            "evidence_start": 1,
+            "evidence_end": 1,
+            "steps": [
+              {
+                "line": 1,
+                "test": "quantity <= stock",
+                "taken": true
+              }
+            ]
+          },
+          {
+            "trigger_condition": "quantity > stock",
+            "inputs": {
+              "quantity": 0,
+              "stock": 5
+            },
+            "behavior": "return 'OUT_OF_STOCK'",
+            "evidence_start": 1,
+            "evidence_end": 1,
+            "steps": [
+              {
+                "line": 1,
+                "test": "quantity > stock",
+                "taken": true
+              }
+            ]
+          },
+          {
+            "trigger_condition": "quantity <= stock",
+            "inputs": {
+              "quantity": 0,
+              "stock": 5
+            },
+            "behavior": "return 'RESERVED'",
+            "evidence_start": 1,
+            "evidence_end": 1,
+            "steps": [
+              {
+                "line": 1,
+                "test": "quantity <= stock",
+                "taken": true
+              }
+            ]
+          },
+          {
+            "trigger_condition": "quantity > stock",
+            "inputs": {
+              "quantity": -1,
+              "stock": 5
+            },
+            "behavior": "return 'OUT_OF_STOCK'",
+            "evidence_start": 1,
+            "evidence_end": 1,
+            "steps": [
+              {
+                "line": 1,
+                "test": "quantity > stock",
+                "taken": true
+              }
+            ]
+          },
+          {
+            "trigger_condition": "quantity <= stock",
+            "inputs": {
+              "quantity": -1,
+              "stock": 5
+            },
+            "behavior": "return 'RESERVED'",
+            "evidence_start": 1,
+            "evidence_end": 1,
+            "steps": [
+              {
+                "line": 1,
+                "test": "quantity <= stock",
+                "taken": true
+              }
+            ]
+          }
+        ],
+        "messages": [
+          {
+            "role": "system",
+            "content": "你是软件测试工程师。只依据给出的函数源码工作。"
+          },
+          {
+            "role": "user",
+            "content": "请只根据下面的 Python 函数源码生成正常和失败测试场景。不要执行代码，不要补充源码之外的业务规则。\n覆盖所有可到达的正常、失败、提前返回和明确报错分支。\n请只输出 JSON 数组，不要 Markdown 代码块或解释。每个对象包含字段：\ntrigger_condition（字符串）、inputs（参数对象）、behavior（字符串，例如 return 'X' 或 raise ValueError('Y')）、\nevidence_start（整数）、evidence_end（整数）、steps（数组，每项含 line、test、taken）。\nsteps.test 使用源码条件表达式，taken 为布尔值，line 为文件中的绝对行号。\n\n文件：inventory.py\n函数：stock_status\n函数定义起始行号：1\n源码：\ndef stock_status(quantity: int, stock: int):\n    \"\"\"检查订单数量与库存。\"\"\"\n    if quantity > stock:\n        return \"OUT_OF_STOCK\"\n    return \"RESERVED\""
+          }
+        ]
+      },
+      {
+        "project": "order_service",
+        "function": "shipping_status",
+        "parse_error": null,
+        "response": [
+          {
+            "trigger_condition": "weight > 20",
+            "inputs": {
+              "weight": 21
+            },
+            "behavior": "raise ValueError('TOO_HEAVY')",
+            "evidence_start": 19,
+            "evidence_end": 19,
+            "steps": [
+              {
+                "line": 19,
+                "test": "weight > 20",
+                "taken": true
+              },
+              {
+                "line": 20,
+                "test": "raise ValueError('TOO_HEAVY')",
+                "taken": true
+              }
+            ]
+          },
+          {
+            "trigger_condition": "weight <= 20",
+            "inputs": {
+              "weight": 15
+            },
+            "behavior": "return 'STANDARD'",
+            "evidence_start": 19,
+            "evidence_end": 20,
+            "steps": [
+              {
+                "line": 19,
+                "test": "weight > 20",
+                "taken": false
+              },
+              {
+                "line": 20,
+                "test": "return 'STANDARD'",
+                "taken": true
+              }
+            ]
+          }
+        ],
+        "messages": [
+          {
+            "role": "system",
+            "content": "你是软件测试工程师。只依据给出的函数源码工作。"
+          },
+          {
+            "role": "user",
+            "content": "请只根据下面的 Python 函数源码生成正常和失败测试场景。不要执行代码，不要补充源码之外的业务规则。\n覆盖所有可到达的正常、失败、提前返回和明确报错分支。\n请只输出 JSON 数组，不要 Markdown 代码块或解释。每个对象包含字段：\ntrigger_condition（字符串）、inputs（参数对象）、behavior（字符串，例如 return 'X' 或 raise ValueError('Y')）、\nevidence_start（整数）、evidence_end（整数）、steps（数组，每项含 line、test、taken）。\nsteps.test 使用源码条件表达式，taken 为布尔值，line 为文件中的绝对行号。\n\n文件：payment.py\n函数：shipping_status\n函数定义起始行号：19\n源码：\ndef shipping_status(weight: int):\n    \"\"\"检查包裹是否可以发货。\"\"\"\n    if weight > 20:\n        raise ValueError(\"TOO_HEAVY\")\n    return \"STANDARD\""
+          }
+        ]
+      },
+      {
+        "project": "library_service",
+        "function": "borrow_status",
+        "parse_error": "Expecting value: line 5 column 26 (char 101)",
+        "response": null,
+        "messages": [
+          {
+            "role": "system",
+            "content": "你是软件测试工程师。只依据给出的函数源码工作。"
+          },
+          {
+            "role": "user",
+            "content": "请只根据下面的 Python 函数源码生成正常和失败测试场景。不要执行代码，不要补充源码之外的业务规则。\n覆盖所有可到达的正常、失败、提前返回和明确报错分支。\n请只输出 JSON 数组，不要 Markdown 代码块或解释。每个对象包含字段：\ntrigger_condition（字符串）、inputs（参数对象）、behavior（字符串，例如 return 'X' 或 raise ValueError('Y')）、\nevidence_start（整数）、evidence_end（整数）、steps（数组，每项含 line、test、taken）。\nsteps.test 使用源码条件表达式，taken 为布尔值，line 为文件中的绝对行号。\n\n文件：loans.py\n函数：borrow_status\n函数定义起始行号：1\n源码：\ndef borrow_status(available: bool, active: bool):\n    \"\"\"判断会员借阅状态。\"\"\"\n    if not active:\n        return \"INACTIVE_MEMBER\"\n    if not available:\n        return \"NO_COPY\"\n    return \"BORROWED\""
+          }
+        ]
+      },
+      {
+        "project": "library_service",
+        "function": "fine_status",
+        "parse_error": null,
+        "response": [
+          {
+            "trigger_condition": "days_late < 0",
+            "inputs": {
+              "days_late": -1,
+              "lost": false
+            },
+            "behavior": "raise ValueError('INVALID_DAYS')",
+            "evidence_start": 10,
+            "evidence_end": 10,
+            "steps": [
+              {
+                "line": 10,
+                "test": "days_late < 0",
+                "taken": true
+              }
+            ]
+          },
+          {
+            "trigger_condition": "lost",
+            "inputs": {
+              "days_late": 0,
+              "lost": true
+            },
+            "behavior": "return 'REPLACEMENT_FEE'",
+            "evidence_start": 12,
+            "evidence_end": 12,
+            "steps": [
+              {
+                "line": 12,
+                "test": "lost",
+                "taken": true
+              }
+            ]
+          },
+          {
+            "trigger_condition": "days_late == 0",
+            "inputs": {
+              "days_late": 0,
+              "lost": false
+            },
+            "behavior": "return 'NO_FINE'",
+            "evidence_start": 14,
+            "evidence_end": 14,
+            "steps": [
+              {
+                "line": 14,
+                "test": "days_late == 0",
+                "taken": true
+              }
+            ]
+          },
+          {
+            "trigger_condition": "days_late > 0",
+            "inputs": {
+              "days_late": 1,
+              "lost": false
+            },
+            "behavior": "return 'FINE'",
+            "evidence_start": 16,
+            "evidence_end": 16,
+            "steps": [
+              {
+                "line": 16,
+                "test": "days_late > 0",
+                "taken": true
+              }
+            ]
+          }
+        ],
+        "messages": [
+          {
+            "role": "system",
+            "content": "你是软件测试工程师。只依据给出的函数源码工作。"
+          },
+          {
+            "role": "user",
+            "content": "请只根据下面的 Python 函数源码生成正常和失败测试场景。不要执行代码，不要补充源码之外的业务规则。\n覆盖所有可到达的正常、失败、提前返回和明确报错分支。\n请只输出 JSON 数组，不要 Markdown 代码块或解释。每个对象包含字段：\ntrigger_condition（字符串）、inputs（参数对象）、behavior（字符串，例如 return 'X' 或 raise ValueError('Y')）、\nevidence_start（整数）、evidence_end（整数）、steps（数组，每项含 line、test、taken）。\nsteps.test 使用源码条件表达式，taken 为布尔值，line 为文件中的绝对行号。\n\n文件：loans.py\n函数：fine_status\n函数定义起始行号：10\n源码：\ndef fine_status(days_late: int, lost: bool):\n    \"\"\"计算图书罚款状态。\"\"\"\n    if days_late < 0:\n        raise ValueError(\"INVALID_DAYS\")\n    if lost:\n        return \"REPLACEMENT_FEE\"\n    if days_late == 0:\n        return \"NO_FINE\"\n    return \"FINE\""
+          }
+        ]
+      },
+      {
+        "project": "library_service",
+        "function": "reservation_status",
+        "parse_error": null,
+        "response": [
+          {
+            "trigger_condition": "requested <= 0",
+            "inputs": {
+              "requested": 0,
+              "available": 10
+            },
+            "behavior": "return 'INVALID_QUANTITY'",
+            "evidence_start": 21,
+            "evidence_end": 21,
+            "steps": [
+              {
+                "line": 21,
+                "test": "requested <= 0",
+                "taken": true
+              }
+            ]
+          },
+          {
+            "trigger_condition": "requested > available",
+            "inputs": {
+              "requested": 15,
+              "available": 10
+            },
+            "behavior": "return 'WAITLIST'",
+            "evidence_start": 21,
+            "evidence_end": 21,
+            "steps": [
+              {
+                "line": 21,
+                "test": "requested <= 0",
+                "taken": false
+              },
+              {
+                "line": 23,
+                "test": "requested > available",
+                "taken": true
+              }
+            ]
+          },
+          {
+            "trigger_condition": "requested <= 0",
+            "inputs": {
+              "requested": 1,
+              "available": 10
+            },
+            "behavior": "return 'RESERVED'",
+            "evidence_start": 21,
+            "evidence_end": 21,
+            "steps": [
+              {
+                "line": 21,
+                "test": "requested <= 0",
+                "taken": false
+              },
+              {
+                "line": 23,
+                "test": "requested > available",
+                "taken": false
+              }
+            ]
+          }
+        ],
+        "messages": [
+          {
+            "role": "system",
+            "content": "你是软件测试工程师。只依据给出的函数源码工作。"
+          },
+          {
+            "role": "user",
+            "content": "请只根据下面的 Python 函数源码生成正常和失败测试场景。不要执行代码，不要补充源码之外的业务规则。\n覆盖所有可到达的正常、失败、提前返回和明确报错分支。\n请只输出 JSON 数组，不要 Markdown 代码块或解释。每个对象包含字段：\ntrigger_condition（字符串）、inputs（参数对象）、behavior（字符串，例如 return 'X' 或 raise ValueError('Y')）、\nevidence_start（整数）、evidence_end（整数）、steps（数组，每项含 line、test、taken）。\nsteps.test 使用源码条件表达式，taken 为布尔值，line 为文件中的绝对行号。\n\n文件：loans.py\n函数：reservation_status\n函数定义起始行号：21\n源码：\ndef reservation_status(requested: int, available: int):\n    \"\"\"检查图书预约状态。\"\"\"\n    if requested <= 0:\n        return \"INVALID_QUANTITY\"\n    if requested > available:\n        return \"WAITLIST\"\n    return \"RESERVED\""
+          }
+        ]
+      }
+    ],
+    "parse_failures": 2,
+    "manual_review": {
+      "strict_condition_result_correct": 15,
+      "input_result_matches": 19,
+      "total": 20,
+      "file": "results/scenarios/plain_review.tsv"
+    }
+  }
+}

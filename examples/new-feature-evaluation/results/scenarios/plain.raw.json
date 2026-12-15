@@ -1,0 +1,485 @@
+[
+  {
+    "project": "order_service",
+    "file": "payment.py",
+    "function": "payment_status",
+    "start_line": 1,
+    "end_line": 7,
+    "messages": [
+      {
+        "role": "system",
+        "content": "你是软件测试工程师。只依据给出的函数源码工作。"
+      },
+      {
+        "role": "user",
+        "content": "请只根据下面的 Python 函数源码生成正常和失败测试场景。不要执行代码，不要补充源码之外的业务规则。\n覆盖所有可到达的正常、失败、提前返回和明确报错分支。\n请只输出 JSON 数组，不要 Markdown 代码块或解释。每个对象包含字段：\ntrigger_condition（字符串）、inputs（参数对象）、behavior（字符串，例如 return 'X' 或 raise ValueError('Y')）、\nevidence_start（整数）、evidence_end（整数）、steps（数组，每项含 line、test、taken）。\nsteps.test 使用源码条件表达式，taken 为布尔值，line 为文件中的绝对行号。\n\n文件：payment.py\n函数：payment_status\n函数定义起始行号：1\n源码：\ndef payment_status(paid: bool, cancelled: bool):\n    \"\"\"判断订单支付状态。\"\"\"\n    if paid:\n        return \"ALREADY_PAID\"\n    if cancelled:\n        return \"CANCELLED\"\n    return \"PAID\""
+      }
+    ],
+    "request": {
+      "model": "qwen2.5-coder-3b-instruct",
+      "messages": [
+        {
+          "role": "system",
+          "content": "你是软件测试工程师。只依据给出的函数源码工作。"
+        },
+        {
+          "role": "user",
+          "content": "请只根据下面的 Python 函数源码生成正常和失败测试场景。不要执行代码，不要补充源码之外的业务规则。\n覆盖所有可到达的正常、失败、提前返回和明确报错分支。\n请只输出 JSON 数组，不要 Markdown 代码块或解释。每个对象包含字段：\ntrigger_condition（字符串）、inputs（参数对象）、behavior（字符串，例如 return 'X' 或 raise ValueError('Y')）、\nevidence_start（整数）、evidence_end（整数）、steps（数组，每项含 line、test、taken）。\nsteps.test 使用源码条件表达式，taken 为布尔值，line 为文件中的绝对行号。\n\n文件：payment.py\n函数：payment_status\n函数定义起始行号：1\n源码：\ndef payment_status(paid: bool, cancelled: bool):\n    \"\"\"判断订单支付状态。\"\"\"\n    if paid:\n        return \"ALREADY_PAID\"\n    if cancelled:\n        return \"CANCELLED\"\n    return \"PAID\""
+        }
+      ],
+      "temperature": 0.1,
+      "max_tokens": 4000
+    },
+    "response": {
+      "choices": [
+        {
+          "finish_reason": "stop",
+          "index": 0,
+          "message": {
+            "role": "assistant",
+            "content": "```json\n[\n    {\n        \"trigger_condition\": \"paid is True\",\n        \"inputs\": {\n            \"paid\": true,\n            \"cancelled\": false\n        },\n        \"behavior\": \"return 'ALREADY_PAID'\",\n        \"evidence_start\": 1,\n        \"evidence_end\": 1,\n        \"steps\": [\n            {\n                \"line\": 1,\n                \"test\": \"paid is True\",\n                \"taken\": true\n            }\n        ]\n    },\n    {\n        \"trigger_condition\": \"cancelled is True\",\n        \"inputs\": {\n            \"paid\": false,\n            \"cancelled\": true\n        },\n        \"behavior\": \"return 'CANCELLED'\",\n        \"evidence_start\": 1,\n        \"evidence_end\": 1,\n        \"steps\": [\n            {\n                \"line\": 1,\n                \"test\": \"cancelled is True\",\n                \"taken\": true\n            }\n        ]\n    },\n    {\n        \"trigger_condition\": \"paid is False and cancelled is False\",\n        \"inputs\": {\n            \"paid\": false,\n            \"cancelled\": false\n        },\n        \"behavior\": \"return 'PAID'\",\n        \"evidence_start\": 1,\n        \"evidence_end\": 1,\n        \"steps\": [\n            {\n                \"line\": 1,\n                \"test\": \"paid is False and cancelled is False\",\n                \"taken\": true\n            }\n        ]\n    },\n    {\n        \"trigger_condition\": \"paid is True and cancelled is True\",\n        \"inputs\": {\n            \"paid\": true,\n            \"cancelled\": true\n        },\n        \"behavior\": \"return 'ALREADY_PAID'\",\n        \"evidence_start\": 1,\n        \"evidence_end\": 1,\n        \"steps\": [\n            {\n                \"line\": 1,\n                \"test\": \"paid is True\",\n                \"taken\": true\n            }\n        ]\n    }\n]\n```"
+          }
+        }
+      ],
+      "created": 1797294147,
+      "model": "qwen2.5-coder-3b-instruct",
+      "system_fingerprint": "b13298-4b6414fa9",
+      "object": "chat.completion",
+      "usage": {
+        "completion_tokens": 399,
+        "prompt_tokens": 243,
+        "total_tokens": 642,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "id": "chatcmpl-OTHbC6HWl7N3cWW33sDuiJ3sHwIM2Tm1",
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 243,
+        "prompt_ms": 261.454,
+        "prompt_per_token_ms": 1.0759423868312759,
+        "prompt_per_second": 929.4177943347586,
+        "predicted_n": 399,
+        "predicted_ms": 3961.836,
+        "predicted_per_token_ms": 9.954361809045226,
+        "predicted_per_second": 100.45847430332806
+      }
+    },
+    "error": null
+  },
+  {
+    "project": "order_service",
+    "file": "payment.py",
+    "function": "discount_status",
+    "start_line": 10,
+    "end_line": 16,
+    "messages": [
+      {
+        "role": "system",
+        "content": "你是软件测试工程师。只依据给出的函数源码工作。"
+      },
+      {
+        "role": "user",
+        "content": "请只根据下面的 Python 函数源码生成正常和失败测试场景。不要执行代码，不要补充源码之外的业务规则。\n覆盖所有可到达的正常、失败、提前返回和明确报错分支。\n请只输出 JSON 数组，不要 Markdown 代码块或解释。每个对象包含字段：\ntrigger_condition（字符串）、inputs（参数对象）、behavior（字符串，例如 return 'X' 或 raise ValueError('Y')）、\nevidence_start（整数）、evidence_end（整数）、steps（数组，每项含 line、test、taken）。\nsteps.test 使用源码条件表达式，taken 为布尔值，line 为文件中的绝对行号。\n\n文件：payment.py\n函数：discount_status\n函数定义起始行号：10\n源码：\ndef discount_status(expired: bool, total: int):\n    \"\"\"检查优惠券状态与订单金额。\"\"\"\n    if expired:\n        return \"EXPIRED\"\n    if total < 100:\n        return \"BELOW_MINIMUM\"\n    return \"APPLIED\""
+      }
+    ],
+    "request": {
+      "model": "qwen2.5-coder-3b-instruct",
+      "messages": [
+        {
+          "role": "system",
+          "content": "你是软件测试工程师。只依据给出的函数源码工作。"
+        },
+        {
+          "role": "user",
+          "content": "请只根据下面的 Python 函数源码生成正常和失败测试场景。不要执行代码，不要补充源码之外的业务规则。\n覆盖所有可到达的正常、失败、提前返回和明确报错分支。\n请只输出 JSON 数组，不要 Markdown 代码块或解释。每个对象包含字段：\ntrigger_condition（字符串）、inputs（参数对象）、behavior（字符串，例如 return 'X' 或 raise ValueError('Y')）、\nevidence_start（整数）、evidence_end（整数）、steps（数组，每项含 line、test、taken）。\nsteps.test 使用源码条件表达式，taken 为布尔值，line 为文件中的绝对行号。\n\n文件：payment.py\n函数：discount_status\n函数定义起始行号：10\n源码：\ndef discount_status(expired: bool, total: int):\n    \"\"\"检查优惠券状态与订单金额。\"\"\"\n    if expired:\n        return \"EXPIRED\"\n    if total < 100:\n        return \"BELOW_MINIMUM\"\n    return \"APPLIED\""
+        }
+      ],
+      "temperature": 0.1,
+      "max_tokens": 4000
+    },
+    "response": {
+      "choices": [
+        {
+          "finish_reason": "stop",
+          "index": 0,
+          "message": {
+            "role": "assistant",
+            "content": "```json\n[\n    {\n        \"trigger_condition\": \"expired=True, total=50\",\n        \"inputs\": {\n            \"expired\": True,\n            \"total\": 50\n        },\n        \"behavior\": \"return 'BELOW_MINIMUM'\",\n        \"evidence_start\": 10,\n        \"evidence_end\": 10,\n        \"steps\": [\n            {\n                \"line\": 10,\n                \"test\": \"expired\",\n                \"taken\": true\n            },\n            {\n                \"line\": 11,\n                \"test\": \"total < 100\",\n                \"taken\": true\n            },\n            {\n                \"line\": 12,\n                \"test\": \"return 'BELOW_MINIMUM'\",\n                \"taken\": true\n            }\n        ]\n    },\n    {\n        \"trigger_condition\": \"expired=False, total=150\",\n        \"inputs\": {\n            \"expired\": False,\n            \"total\": 150\n        },\n        \"behavior\": \"return 'APPLIED'\",\n        \"evidence_start\": 10,\n        \"evidence_end\": 12,\n        \"steps\": [\n            {\n                \"line\": 10,\n                \"test\": \"expired\",\n                \"taken\": false\n            },\n            {\n                \"line\": 11,\n                \"test\": \"total < 100\",\n                \"taken\": false\n            },\n            {\n                \"line\": 12,\n                \"test\": \"return 'APPLIED'\",\n                \"taken\": true\n            }\n        ]\n    },\n    {\n        \"trigger_condition\": \"expired=True, total=100\",\n        \"inputs\": {\n            \"expired\": True,\n            \"total\": 100\n        },\n        \"behavior\": \"return 'EXPIRED'\",\n        \"evidence_start\": 10,\n        \"evidence_end\": 10,\n        \"steps\": [\n            {\n                \"line\": 10,\n                \"test\": \"expired\",\n                \"taken\": true\n            },\n            {\n                \"line\": 11,\n                \"test\": \"total < 100\",\n                \"taken\": false\n            },\n            {\n                \"line\": 12,\n                \"test\": \"return 'EXPIRED'\",\n                \"taken\": true\n            }\n        ]\n    },\n    {\n        \"trigger_condition\": \"expired=False, total=0\",\n        \"inputs\": {\n            \"expired\": False,\n            \"total\": 0\n        },\n        \"behavior\": \"raise ValueError('Total must be greater than 0')\",\n        \"evidence_start\": 10,\n        \"evidence_end\": 10,\n        \"steps\": [\n            {\n                \"line\": 10,\n                \"test\": \"expired\",\n                \"taken\": false\n            },\n            {\n                \"line\": 11,\n                \"test\": \"total < 100\",\n                \"taken\": true\n            },\n            {\n                \"line\": 12,\n                \"test\": \"raise ValueError('Total must be greater than 0')\",\n                \"taken\": true\n            }\n        ]\n    }\n]\n```"
+          }
+        }
+      ],
+      "created": 1797294162,
+      "model": "qwen2.5-coder-3b-instruct",
+      "system_fingerprint": "b13298-4b6414fa9",
+      "object": "chat.completion",
+      "usage": {
+        "completion_tokens": 665,
+        "prompt_tokens": 253,
+        "total_tokens": 918,
+        "prompt_tokens_details": {
+          "cached_tokens": 175
+        }
+      },
+      "id": "chatcmpl-uFg0XeY9K1g5XtNyCOGtDX14ujSKzha4",
+      "timings": {
+        "cache_n": 175,
+        "prompt_n": 78,
+        "prompt_ms": 189.792,
+        "prompt_per_token_ms": 2.4332307692307693,
+        "prompt_per_second": 410.9762266059687,
+        "predicted_n": 665,
+        "predicted_ms": 6635.396,
+        "predicted_per_token_ms": 9.993066265060241,
+        "predicted_per_second": 100.06938545943603
+      }
+    },
+    "error": null
+  },
+  {
+    "project": "order_service",
+    "file": "inventory.py",
+    "function": "stock_status",
+    "start_line": 1,
+    "end_line": 5,
+    "messages": [
+      {
+        "role": "system",
+        "content": "你是软件测试工程师。只依据给出的函数源码工作。"
+      },
+      {
+        "role": "user",
+        "content": "请只根据下面的 Python 函数源码生成正常和失败测试场景。不要执行代码，不要补充源码之外的业务规则。\n覆盖所有可到达的正常、失败、提前返回和明确报错分支。\n请只输出 JSON 数组，不要 Markdown 代码块或解释。每个对象包含字段：\ntrigger_condition（字符串）、inputs（参数对象）、behavior（字符串，例如 return 'X' 或 raise ValueError('Y')）、\nevidence_start（整数）、evidence_end（整数）、steps（数组，每项含 line、test、taken）。\nsteps.test 使用源码条件表达式，taken 为布尔值，line 为文件中的绝对行号。\n\n文件：inventory.py\n函数：stock_status\n函数定义起始行号：1\n源码：\ndef stock_status(quantity: int, stock: int):\n    \"\"\"检查订单数量与库存。\"\"\"\n    if quantity > stock:\n        return \"OUT_OF_STOCK\"\n    return \"RESERVED\""
+      }
+    ],
+    "request": {
+      "model": "qwen2.5-coder-3b-instruct",
+      "messages": [
+        {
+          "role": "system",
+          "content": "你是软件测试工程师。只依据给出的函数源码工作。"
+        },
+        {
+          "role": "user",
+          "content": "请只根据下面的 Python 函数源码生成正常和失败测试场景。不要执行代码，不要补充源码之外的业务规则。\n覆盖所有可到达的正常、失败、提前返回和明确报错分支。\n请只输出 JSON 数组，不要 Markdown 代码块或解释。每个对象包含字段：\ntrigger_condition（字符串）、inputs（参数对象）、behavior（字符串，例如 return 'X' 或 raise ValueError('Y')）、\nevidence_start（整数）、evidence_end（整数）、steps（数组，每项含 line、test、taken）。\nsteps.test 使用源码条件表达式，taken 为布尔值，line 为文件中的绝对行号。\n\n文件：inventory.py\n函数：stock_status\n函数定义起始行号：1\n源码：\ndef stock_status(quantity: int, stock: int):\n    \"\"\"检查订单数量与库存。\"\"\"\n    if quantity > stock:\n        return \"OUT_OF_STOCK\"\n    return \"RESERVED\""
+        }
+      ],
+      "temperature": 0.1,
+      "max_tokens": 4000
+    },
+    "response": {
+      "choices": [
+        {
+          "finish_reason": "stop",
+          "index": 0,
+          "message": {
+            "role": "assistant",
+            "content": "```json\n[\n    {\n        \"trigger_condition\": \"quantity > stock\",\n        \"inputs\": {\n            \"quantity\": 10,\n            \"stock\": 5\n        },\n        \"behavior\": \"return 'OUT_OF_STOCK'\",\n        \"evidence_start\": 1,\n        \"evidence_end\": 1,\n        \"steps\": [\n            {\n                \"line\": 1,\n                \"test\": \"quantity > stock\",\n                \"taken\": true\n            }\n        ]\n    },\n    {\n        \"trigger_condition\": \"quantity <= stock\",\n        \"inputs\": {\n            \"quantity\": 5,\n            \"stock\": 10\n        },\n        \"behavior\": \"return 'RESERVED'\",\n        \"evidence_start\": 1,\n        \"evidence_end\": 1,\n        \"steps\": [\n            {\n                \"line\": 1,\n                \"test\": \"quantity <= stock\",\n                \"taken\": true\n            }\n        ]\n    },\n    {\n        \"trigger_condition\": \"quantity > stock\",\n        \"inputs\": {\n            \"quantity\": 10,\n            \"stock\": 10\n        },\n        \"behavior\": \"return 'OUT_OF_STOCK'\",\n        \"evidence_start\": 1,\n        \"evidence_end\": 1,\n        \"steps\": [\n            {\n                \"line\": 1,\n                \"test\": \"quantity > stock\",\n                \"taken\": true\n            }\n        ]\n    },\n    {\n        \"trigger_condition\": \"quantity <= stock\",\n        \"inputs\": {\n            \"quantity\": 10,\n            \"stock\": 10\n        },\n        \"behavior\": \"return 'RESERVED'\",\n        \"evidence_start\": 1,\n        \"evidence_end\": 1,\n        \"steps\": [\n            {\n                \"line\": 1,\n                \"test\": \"quantity <= stock\",\n                \"taken\": true\n            }\n        ]\n    },\n    {\n        \"trigger_condition\": \"quantity > stock\",\n        \"inputs\": {\n            \"quantity\": 0,\n            \"stock\": 5\n        },\n        \"behavior\": \"return 'OUT_OF_STOCK'\",\n        \"evidence_start\": 1,\n        \"evidence_end\": 1,\n        \"steps\": [\n            {\n                \"line\": 1,\n                \"test\": \"quantity > stock\",\n                \"taken\": true\n            }\n        ]\n    },\n    {\n        \"trigger_condition\": \"quantity <= stock\",\n        \"inputs\": {\n            \"quantity\": 0,\n            \"stock\": 5\n        },\n        \"behavior\": \"return 'RESERVED'\",\n        \"evidence_start\": 1,\n        \"evidence_end\": 1,\n        \"steps\": [\n            {\n                \"line\": 1,\n                \"test\": \"quantity <= stock\",\n                \"taken\": true\n            }\n        ]\n    },\n    {\n        \"trigger_condition\": \"quantity > stock\",\n        \"inputs\": {\n            \"quantity\": -1,\n            \"stock\": 5\n        },\n        \"behavior\": \"return 'OUT_OF_STOCK'\",\n        \"evidence_start\": 1,\n        \"evidence_end\": 1,\n        \"steps\": [\n            {\n                \"line\": 1,\n                \"test\": \"quantity > stock\",\n                \"taken\": true\n            }\n        ]\n    },\n    {\n        \"trigger_condition\": \"quantity <= stock\",\n        \"inputs\": {\n            \"quantity\": -1,\n            \"stock\": 5\n        },\n        \"behavior\": \"return 'RESERVED'\",\n        \"evidence_start\": 1,\n        \"evidence_end\": 1,\n        \"steps\": [\n            {\n                \"line\": 1,\n                \"test\": \"quantity <= stock\",\n                \"taken\": true\n            }\n        ]\n    }\n]\n```"
+          }
+        }
+      ],
+      "created": 1797294179,
+      "model": "qwen2.5-coder-3b-instruct",
+      "system_fingerprint": "b13298-4b6414fa9",
+      "object": "chat.completion",
+      "usage": {
+        "completion_tokens": 785,
+        "prompt_tokens": 234,
+        "total_tokens": 1019,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "id": "chatcmpl-RXkfaT88DS2DdFFpfo1rAVXFwfKpKX0u",
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 234,
+        "prompt_ms": 317.14,
+        "prompt_per_token_ms": 1.3552991452991452,
+        "prompt_per_second": 737.8444850854512,
+        "predicted_n": 785,
+        "predicted_ms": 7750.175,
+        "predicted_per_token_ms": 9.885427295918367,
+        "predicted_per_second": 101.15900608695934
+      }
+    },
+    "error": null
+  },
+  {
+    "project": "order_service",
+    "file": "payment.py",
+    "function": "shipping_status",
+    "start_line": 19,
+    "end_line": 23,
+    "messages": [
+      {
+        "role": "system",
+        "content": "你是软件测试工程师。只依据给出的函数源码工作。"
+      },
+      {
+        "role": "user",
+        "content": "请只根据下面的 Python 函数源码生成正常和失败测试场景。不要执行代码，不要补充源码之外的业务规则。\n覆盖所有可到达的正常、失败、提前返回和明确报错分支。\n请只输出 JSON 数组，不要 Markdown 代码块或解释。每个对象包含字段：\ntrigger_condition（字符串）、inputs（参数对象）、behavior（字符串，例如 return 'X' 或 raise ValueError('Y')）、\nevidence_start（整数）、evidence_end（整数）、steps（数组，每项含 line、test、taken）。\nsteps.test 使用源码条件表达式，taken 为布尔值，line 为文件中的绝对行号。\n\n文件：payment.py\n函数：shipping_status\n函数定义起始行号：19\n源码：\ndef shipping_status(weight: int):\n    \"\"\"检查包裹是否可以发货。\"\"\"\n    if weight > 20:\n        raise ValueError(\"TOO_HEAVY\")\n    return \"STANDARD\""
+      }
+    ],
+    "request": {
+      "model": "qwen2.5-coder-3b-instruct",
+      "messages": [
+        {
+          "role": "system",
+          "content": "你是软件测试工程师。只依据给出的函数源码工作。"
+        },
+        {
+          "role": "user",
+          "content": "请只根据下面的 Python 函数源码生成正常和失败测试场景。不要执行代码，不要补充源码之外的业务规则。\n覆盖所有可到达的正常、失败、提前返回和明确报错分支。\n请只输出 JSON 数组，不要 Markdown 代码块或解释。每个对象包含字段：\ntrigger_condition（字符串）、inputs（参数对象）、behavior（字符串，例如 return 'X' 或 raise ValueError('Y')）、\nevidence_start（整数）、evidence_end（整数）、steps（数组，每项含 line、test、taken）。\nsteps.test 使用源码条件表达式，taken 为布尔值，line 为文件中的绝对行号。\n\n文件：payment.py\n函数：shipping_status\n函数定义起始行号：19\n源码：\ndef shipping_status(weight: int):\n    \"\"\"检查包裹是否可以发货。\"\"\"\n    if weight > 20:\n        raise ValueError(\"TOO_HEAVY\")\n    return \"STANDARD\""
+        }
+      ],
+      "temperature": 0.1,
+      "max_tokens": 4000
+    },
+    "response": {
+      "choices": [
+        {
+          "finish_reason": "stop",
+          "index": 0,
+          "message": {
+            "role": "assistant",
+            "content": "```json\n[\n    {\n        \"trigger_condition\": \"weight > 20\",\n        \"inputs\": {\n            \"weight\": 21\n        },\n        \"behavior\": \"raise ValueError('TOO_HEAVY')\",\n        \"evidence_start\": 19,\n        \"evidence_end\": 19,\n        \"steps\": [\n            {\n                \"line\": 19,\n                \"test\": \"weight > 20\",\n                \"taken\": true\n            },\n            {\n                \"line\": 20,\n                \"test\": \"raise ValueError('TOO_HEAVY')\",\n                \"taken\": true\n            }\n        ]\n    },\n    {\n        \"trigger_condition\": \"weight <= 20\",\n        \"inputs\": {\n            \"weight\": 15\n        },\n        \"behavior\": \"return 'STANDARD'\",\n        \"evidence_start\": 19,\n        \"evidence_end\": 20,\n        \"steps\": [\n            {\n                \"line\": 19,\n                \"test\": \"weight > 20\",\n                \"taken\": false\n            },\n            {\n                \"line\": 20,\n                \"test\": \"return 'STANDARD'\",\n                \"taken\": true\n            }\n        ]\n    }\n]\n```"
+          }
+        }
+      ],
+      "created": 1797294190,
+      "model": "qwen2.5-coder-3b-instruct",
+      "system_fingerprint": "b13298-4b6414fa9",
+      "object": "chat.completion",
+      "usage": {
+        "completion_tokens": 267,
+        "prompt_tokens": 236,
+        "total_tokens": 503,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "id": "chatcmpl-5nK1GgOud7sAvVqTJJzV4jPKrKotEv7j",
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 236,
+        "prompt_ms": 306.064,
+        "prompt_per_token_ms": 1.2968813559322034,
+        "prompt_per_second": 771.0805583146008,
+        "predicted_n": 267,
+        "predicted_ms": 2608.704,
+        "predicted_per_token_ms": 9.807157894736843,
+        "predicted_per_second": 101.96634037437747
+      }
+    },
+    "error": null
+  },
+  {
+    "project": "library_service",
+    "file": "loans.py",
+    "function": "borrow_status",
+    "start_line": 1,
+    "end_line": 7,
+    "messages": [
+      {
+        "role": "system",
+        "content": "你是软件测试工程师。只依据给出的函数源码工作。"
+      },
+      {
+        "role": "user",
+        "content": "请只根据下面的 Python 函数源码生成正常和失败测试场景。不要执行代码，不要补充源码之外的业务规则。\n覆盖所有可到达的正常、失败、提前返回和明确报错分支。\n请只输出 JSON 数组，不要 Markdown 代码块或解释。每个对象包含字段：\ntrigger_condition（字符串）、inputs（参数对象）、behavior（字符串，例如 return 'X' 或 raise ValueError('Y')）、\nevidence_start（整数）、evidence_end（整数）、steps（数组，每项含 line、test、taken）。\nsteps.test 使用源码条件表达式，taken 为布尔值，line 为文件中的绝对行号。\n\n文件：loans.py\n函数：borrow_status\n函数定义起始行号：1\n源码：\ndef borrow_status(available: bool, active: bool):\n    \"\"\"判断会员借阅状态。\"\"\"\n    if not active:\n        return \"INACTIVE_MEMBER\"\n    if not available:\n        return \"NO_COPY\"\n    return \"BORROWED\""
+      }
+    ],
+    "request": {
+      "model": "qwen2.5-coder-3b-instruct",
+      "messages": [
+        {
+          "role": "system",
+          "content": "你是软件测试工程师。只依据给出的函数源码工作。"
+        },
+        {
+          "role": "user",
+          "content": "请只根据下面的 Python 函数源码生成正常和失败测试场景。不要执行代码，不要补充源码之外的业务规则。\n覆盖所有可到达的正常、失败、提前返回和明确报错分支。\n请只输出 JSON 数组，不要 Markdown 代码块或解释。每个对象包含字段：\ntrigger_condition（字符串）、inputs（参数对象）、behavior（字符串，例如 return 'X' 或 raise ValueError('Y')）、\nevidence_start（整数）、evidence_end（整数）、steps（数组，每项含 line、test、taken）。\nsteps.test 使用源码条件表达式，taken 为布尔值，line 为文件中的绝对行号。\n\n文件：loans.py\n函数：borrow_status\n函数定义起始行号：1\n源码：\ndef borrow_status(available: bool, active: bool):\n    \"\"\"判断会员借阅状态。\"\"\"\n    if not active:\n        return \"INACTIVE_MEMBER\"\n    if not available:\n        return \"NO_COPY\"\n    return \"BORROWED\""
+        }
+      ],
+      "temperature": 0.1,
+      "max_tokens": 4000
+    },
+    "response": {
+      "choices": [
+        {
+          "finish_reason": "stop",
+          "index": 0,
+          "message": {
+            "role": "assistant",
+            "content": "```json\n[\n    {\n        \"trigger_condition\": \"active is False\",\n        \"inputs\": {\n            \"available\": True,\n            \"active\": False\n        },\n        \"behavior\": \"return 'INACTIVE_MEMBER'\",\n        \"evidence_start\": 1,\n        \"evidence_end\": 1,\n        \"steps\": [\n            {\n                \"line\": 3,\n                \"test\": \"active is False\",\n                \"taken\": true\n            }\n        ]\n    },\n    {\n        \"trigger_condition\": \"available is False\",\n        \"inputs\": {\n            \"available\": False,\n            \"active\": True\n        },\n        \"behavior\": \"return 'NO_COPY'\",\n        \"evidence_start\": 1,\n        \"evidence_end\": 1,\n        \"steps\": [\n            {\n                \"line\": 3,\n                \"test\": \"active is True\",\n                \"taken\": true\n            },\n            {\n                \"line\": 5,\n                \"test\": \"available is False\",\n                \"taken\": true\n            }\n        ]\n    },\n    {\n        \"trigger_condition\": \"both available and active are True\",\n        \"inputs\": {\n            \"available\": True,\n            \"active\": True\n        },\n        \"behavior\": \"return 'BORROWED'\",\n        \"evidence_start\": 1,\n        \"evidence_end\": 1,\n        \"steps\": [\n            {\n                \"line\": 3,\n                \"test\": \"active is True\",\n                \"taken\": true\n            },\n            {\n                \"line\": 5,\n                \"test\": \"available is True\",\n                \"taken\": true\n            }\n        ]\n    },\n    {\n        \"trigger_condition\": \"available is False and active is False\",\n        \"inputs\": {\n            \"available\": False,\n            \"active\": False\n        },\n        \"behavior\": \"return 'INACTIVE_MEMBER'\",\n        \"evidence_start\": 1,\n        \"evidence_end\": 1,\n        \"steps\": [\n            {\n                \"line\": 3,\n                \"test\": \"active is False\",\n                \"taken\": true\n            },\n            {\n                \"line\": 5,\n                \"test\": \"available is False\",\n                \"taken\": true\n            }\n        ]\n    }\n]\n```"
+          }
+        }
+      ],
+      "created": 1797294203,
+      "model": "qwen2.5-coder-3b-instruct",
+      "system_fingerprint": "b13298-4b6414fa9",
+      "object": "chat.completion",
+      "usage": {
+        "completion_tokens": 471,
+        "prompt_tokens": 247,
+        "total_tokens": 718,
+        "prompt_tokens_details": {
+          "cached_tokens": 170
+        }
+      },
+      "id": "chatcmpl-TeyJBMhtpg4La4LRvm4RYNGsLNw8HoqC",
+      "timings": {
+        "cache_n": 170,
+        "prompt_n": 77,
+        "prompt_ms": 250.888,
+        "prompt_per_token_ms": 3.2582857142857145,
+        "prompt_per_second": 306.9098561908102,
+        "predicted_n": 471,
+        "predicted_ms": 4599.703,
+        "predicted_per_token_ms": 9.786602127659576,
+        "predicted_per_second": 102.18051035034217
+      }
+    },
+    "error": null
+  },
+  {
+    "project": "library_service",
+    "file": "loans.py",
+    "function": "fine_status",
+    "start_line": 10,
+    "end_line": 18,
+    "messages": [
+      {
+        "role": "system",
+        "content": "你是软件测试工程师。只依据给出的函数源码工作。"
+      },
+      {
+        "role": "user",
+        "content": "请只根据下面的 Python 函数源码生成正常和失败测试场景。不要执行代码，不要补充源码之外的业务规则。\n覆盖所有可到达的正常、失败、提前返回和明确报错分支。\n请只输出 JSON 数组，不要 Markdown 代码块或解释。每个对象包含字段：\ntrigger_condition（字符串）、inputs（参数对象）、behavior（字符串，例如 return 'X' 或 raise ValueError('Y')）、\nevidence_start（整数）、evidence_end（整数）、steps（数组，每项含 line、test、taken）。\nsteps.test 使用源码条件表达式，taken 为布尔值，line 为文件中的绝对行号。\n\n文件：loans.py\n函数：fine_status\n函数定义起始行号：10\n源码：\ndef fine_status(days_late: int, lost: bool):\n    \"\"\"计算图书罚款状态。\"\"\"\n    if days_late < 0:\n        raise ValueError(\"INVALID_DAYS\")\n    if lost:\n        return \"REPLACEMENT_FEE\"\n    if days_late == 0:\n        return \"NO_FINE\"\n    return \"FINE\""
+      }
+    ],
+    "request": {
+      "model": "qwen2.5-coder-3b-instruct",
+      "messages": [
+        {
+          "role": "system",
+          "content": "你是软件测试工程师。只依据给出的函数源码工作。"
+        },
+        {
+          "role": "user",
+          "content": "请只根据下面的 Python 函数源码生成正常和失败测试场景。不要执行代码，不要补充源码之外的业务规则。\n覆盖所有可到达的正常、失败、提前返回和明确报错分支。\n请只输出 JSON 数组，不要 Markdown 代码块或解释。每个对象包含字段：\ntrigger_condition（字符串）、inputs（参数对象）、behavior（字符串，例如 return 'X' 或 raise ValueError('Y')）、\nevidence_start（整数）、evidence_end（整数）、steps（数组，每项含 line、test、taken）。\nsteps.test 使用源码条件表达式，taken 为布尔值，line 为文件中的绝对行号。\n\n文件：loans.py\n函数：fine_status\n函数定义起始行号：10\n源码：\ndef fine_status(days_late: int, lost: bool):\n    \"\"\"计算图书罚款状态。\"\"\"\n    if days_late < 0:\n        raise ValueError(\"INVALID_DAYS\")\n    if lost:\n        return \"REPLACEMENT_FEE\"\n    if days_late == 0:\n        return \"NO_FINE\"\n    return \"FINE\""
+        }
+      ],
+      "temperature": 0.1,
+      "max_tokens": 4000
+    },
+    "response": {
+      "choices": [
+        {
+          "finish_reason": "stop",
+          "index": 0,
+          "message": {
+            "role": "assistant",
+            "content": "```json\n[\n    {\n        \"trigger_condition\": \"days_late < 0\",\n        \"inputs\": {\n            \"days_late\": -1,\n            \"lost\": false\n        },\n        \"behavior\": \"raise ValueError('INVALID_DAYS')\",\n        \"evidence_start\": 10,\n        \"evidence_end\": 10,\n        \"steps\": [\n            {\n                \"line\": 10,\n                \"test\": \"days_late < 0\",\n                \"taken\": true\n            }\n        ]\n    },\n    {\n        \"trigger_condition\": \"lost\",\n        \"inputs\": {\n            \"days_late\": 0,\n            \"lost\": true\n        },\n        \"behavior\": \"return 'REPLACEMENT_FEE'\",\n        \"evidence_start\": 12,\n        \"evidence_end\": 12,\n        \"steps\": [\n            {\n                \"line\": 12,\n                \"test\": \"lost\",\n                \"taken\": true\n            }\n        ]\n    },\n    {\n        \"trigger_condition\": \"days_late == 0\",\n        \"inputs\": {\n            \"days_late\": 0,\n            \"lost\": false\n        },\n        \"behavior\": \"return 'NO_FINE'\",\n        \"evidence_start\": 14,\n        \"evidence_end\": 14,\n        \"steps\": [\n            {\n                \"line\": 14,\n                \"test\": \"days_late == 0\",\n                \"taken\": true\n            }\n        ]\n    },\n    {\n        \"trigger_condition\": \"days_late > 0\",\n        \"inputs\": {\n            \"days_late\": 1,\n            \"lost\": false\n        },\n        \"behavior\": \"return 'FINE'\",\n        \"evidence_start\": 16,\n        \"evidence_end\": 16,\n        \"steps\": [\n            {\n                \"line\": 16,\n                \"test\": \"days_late > 0\",\n                \"taken\": true\n            }\n        ]\n    }\n]\n```"
+          }
+        }
+      ],
+      "created": 1797294217,
+      "model": "qwen2.5-coder-3b-instruct",
+      "system_fingerprint": "b13298-4b6414fa9",
+      "object": "chat.completion",
+      "usage": {
+        "completion_tokens": 425,
+        "prompt_tokens": 267,
+        "total_tokens": 692,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "id": "chatcmpl-OfFAzsCaQHBKXzZAyGMMf4R9rzuq41Mn",
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 267,
+        "prompt_ms": 206.619,
+        "prompt_per_token_ms": 0.7738539325842697,
+        "prompt_per_second": 1292.2335312822152,
+        "predicted_n": 425,
+        "predicted_ms": 4132.71,
+        "predicted_per_token_ms": 9.746957547169812,
+        "predicted_per_second": 102.59611731769226
+      }
+    },
+    "error": null
+  },
+  {
+    "project": "library_service",
+    "file": "loans.py",
+    "function": "reservation_status",
+    "start_line": 21,
+    "end_line": 27,
+    "messages": [
+      {
+        "role": "system",
+        "content": "你是软件测试工程师。只依据给出的函数源码工作。"
+      },
+      {
+        "role": "user",
+        "content": "请只根据下面的 Python 函数源码生成正常和失败测试场景。不要执行代码，不要补充源码之外的业务规则。\n覆盖所有可到达的正常、失败、提前返回和明确报错分支。\n请只输出 JSON 数组，不要 Markdown 代码块或解释。每个对象包含字段：\ntrigger_condition（字符串）、inputs（参数对象）、behavior（字符串，例如 return 'X' 或 raise ValueError('Y')）、\nevidence_start（整数）、evidence_end（整数）、steps（数组，每项含 line、test、taken）。\nsteps.test 使用源码条件表达式，taken 为布尔值，line 为文件中的绝对行号。\n\n文件：loans.py\n函数：reservation_status\n函数定义起始行号：21\n源码：\ndef reservation_status(requested: int, available: int):\n    \"\"\"检查图书预约状态。\"\"\"\n    if requested <= 0:\n        return \"INVALID_QUANTITY\"\n    if requested > available:\n        return \"WAITLIST\"\n    return \"RESERVED\""
+      }
+    ],
+    "request": {
+      "model": "qwen2.5-coder-3b-instruct",
+      "messages": [
+        {
+          "role": "system",
+          "content": "你是软件测试工程师。只依据给出的函数源码工作。"
+        },
+        {
+          "role": "user",
+          "content": "请只根据下面的 Python 函数源码生成正常和失败测试场景。不要执行代码，不要补充源码之外的业务规则。\n覆盖所有可到达的正常、失败、提前返回和明确报错分支。\n请只输出 JSON 数组，不要 Markdown 代码块或解释。每个对象包含字段：\ntrigger_condition（字符串）、inputs（参数对象）、behavior（字符串，例如 return 'X' 或 raise ValueError('Y')）、\nevidence_start（整数）、evidence_end（整数）、steps（数组，每项含 line、test、taken）。\nsteps.test 使用源码条件表达式，taken 为布尔值，line 为文件中的绝对行号。\n\n文件：loans.py\n函数：reservation_status\n函数定义起始行号：21\n源码：\ndef reservation_status(requested: int, available: int):\n    \"\"\"检查图书预约状态。\"\"\"\n    if requested <= 0:\n        return \"INVALID_QUANTITY\"\n    if requested > available:\n        return \"WAITLIST\"\n    return \"RESERVED\""
+        }
+      ],
+      "temperature": 0.1,
+      "max_tokens": 4000
+    },
+    "response": {
+      "choices": [
+        {
+          "finish_reason": "stop",
+          "index": 0,
+          "message": {
+            "role": "assistant",
+            "content": "```json\n[\n    {\n        \"trigger_condition\": \"requested <= 0\",\n        \"inputs\": {\n            \"requested\": 0,\n            \"available\": 10\n        },\n        \"behavior\": \"return 'INVALID_QUANTITY'\",\n        \"evidence_start\": 21,\n        \"evidence_end\": 21,\n        \"steps\": [\n            {\n                \"line\": 21,\n                \"test\": \"requested <= 0\",\n                \"taken\": true\n            }\n        ]\n    },\n    {\n        \"trigger_condition\": \"requested > available\",\n        \"inputs\": {\n            \"requested\": 15,\n            \"available\": 10\n        },\n        \"behavior\": \"return 'WAITLIST'\",\n        \"evidence_start\": 21,\n        \"evidence_end\": 21,\n        \"steps\": [\n            {\n                \"line\": 21,\n                \"test\": \"requested <= 0\",\n                \"taken\": false\n            },\n            {\n                \"line\": 23,\n                \"test\": \"requested > available\",\n                \"taken\": true\n            }\n        ]\n    },\n    {\n        \"trigger_condition\": \"requested <= 0\",\n        \"inputs\": {\n            \"requested\": 1,\n            \"available\": 10\n        },\n        \"behavior\": \"return 'RESERVED'\",\n        \"evidence_start\": 21,\n        \"evidence_end\": 21,\n        \"steps\": [\n            {\n                \"line\": 21,\n                \"test\": \"requested <= 0\",\n                \"taken\": false\n            },\n            {\n                \"line\": 23,\n                \"test\": \"requested > available\",\n                \"taken\": false\n            }\n        ]\n    }\n]\n```"
+          }
+        }
+      ],
+      "created": 1797294229,
+      "model": "qwen2.5-coder-3b-instruct",
+      "system_fingerprint": "b13298-4b6414fa9",
+      "object": "chat.completion",
+      "usage": {
+        "completion_tokens": 368,
+        "prompt_tokens": 249,
+        "total_tokens": 617,
+        "prompt_tokens_details": {
+          "cached_tokens": 176
+        }
+      },
+      "id": "chatcmpl-liESItRd6cUWZLiLNcxaaGKaACx3x4w2",
+      "timings": {
+        "cache_n": 176,
+        "prompt_n": 73,
+        "prompt_ms": 176.136,
+        "prompt_per_token_ms": 2.4128219178082193,
+        "prompt_per_second": 414.4524685470318,
+        "predicted_n": 368,
+        "predicted_ms": 3705.401,
+        "predicted_per_token_ms": 10.096460490463215,
+        "predicted_per_second": 99.04461082619669
+      }
+    },
+    "error": null
+  }
+]

@@ -1,0 +1,601 @@
+{
+  "schema": "ai-code-visualizer/new-feature-evaluation/acceptance/v1",
+  "finished_at": "2026-12-15T00:31:52.740730+00:00",
+  "environment": {
+    "user_email": "eval-acceptance-1797294414-61aab7@example.com",
+    "started_at": "2026-12-15T00:26:47.733032+00:00",
+    "backend_url": "http://127.0.0.1:8000",
+    "llm": {
+      "base_url": "http://127.0.0.1:11434/v1",
+      "model": "qwen2.5-coder-3b-instruct",
+      "models_endpoint": {
+        "models": [
+          {
+            "name": "qwen2.5-coder-3b-instruct",
+            "model": "qwen2.5-coder-3b-instruct",
+            "modified_at": "",
+            "size": "",
+            "digest": "",
+            "type": "model",
+            "description": "",
+            "tags": [
+              ""
+            ],
+            "capabilities": [
+              "completion"
+            ],
+            "parameters": "",
+            "details": {
+              "parent_model": "",
+              "format": "gguf",
+              "family": "",
+              "families": [
+                ""
+              ],
+              "parameter_size": "",
+              "quantization_level": ""
+            }
+          }
+        ],
+        "object": "list",
+        "data": [
+          {
+            "id": "qwen2.5-coder-3b-instruct",
+            "aliases": [
+              "qwen2.5-coder-3b-instruct"
+            ],
+            "tags": [],
+            "object": "model",
+            "architecture": {
+              "input_modalities": [
+                "text"
+              ],
+              "output_modalities": [
+                "text"
+              ]
+            },
+            "created": 1797294411,
+            "owned_by": "llamacpp",
+            "meta": {
+              "vocab_type": 2,
+              "n_vocab": 151936,
+              "n_ctx": 8192,
+              "n_ctx_train": 32768,
+              "n_embd": 2048,
+              "n_params": 3397103616,
+              "size": 2098976768,
+              "ftype": "Q4_K - Medium"
+            }
+          }
+        ]
+      }
+    },
+    "llm_temperature": 0.1
+  },
+  "runs_per_project": 5,
+  "total_runs": 10,
+  "passed_runs": 10,
+  "failed_runs": 0,
+  "by_project": {
+    "order_service": {
+      "runs": 5,
+      "passed": 5
+    },
+    "library_service": {
+      "runs": 5,
+      "passed": 5
+    }
+  },
+  "runs": [
+    {
+      "project": "order_service",
+      "run": 1,
+      "project_id": 9,
+      "project_name": "accept-order_service-1-1797294418-308",
+      "version": "upload:10:v3:c292bf30ee86171f602f997fc1cadc1f",
+      "started_at": "2026-12-15T00:26:55.049074+00:00",
+      "finished_at": "2026-12-15T00:27:18.795453+00:00",
+      "pass": true,
+      "steps": [
+        {
+          "name": "upload_parse",
+          "pass": true,
+          "detail": "project=9 version=upload:10:v3:c292bf30ee86171f602f997fc1cadc1f functions=12"
+        },
+        {
+          "name": "project_functions",
+          "pass": true,
+          "detail": "functions=12"
+        },
+        {
+          "name": "call_relationships",
+          "pass": true,
+          "detail": "calls=12"
+        },
+        {
+          "name": "qa_answer_evidence",
+          "pass": true,
+          "detail": "record=26 status=answered answer='[1] 和 [7] 表明 `discount_status` 函数在优惠券过期时返回 \"EXPIRED\"。'"
+        },
+        {
+          "name": "qa_history_restore",
+          "pass": true,
+          "detail": "restored_record=26"
+        },
+        {
+          "name": "scenario_generate_confirm_save",
+          "pass": true,
+          "detail": "added=3 confirmed=True"
+        },
+        {
+          "name": "background_diagram_task",
+          "pass": true,
+          "detail": "task=14 status=success diagram=4"
+        }
+      ],
+      "qa_record_id": 26,
+      "scenario_id": 47,
+      "task_id": 14,
+      "diagram_id": 4
+    },
+    {
+      "project": "order_service",
+      "run": 2,
+      "project_id": 10,
+      "project_name": "accept-order_service-2-1797294445-403",
+      "version": "upload:11:v3:c292bf30ee86171f602f997fc1cadc1f",
+      "started_at": "2026-12-15T00:27:22.024729+00:00",
+      "finished_at": "2026-12-15T00:27:54.749238+00:00",
+      "pass": true,
+      "steps": [
+        {
+          "name": "upload_parse",
+          "pass": true,
+          "detail": "project=10 version=upload:11:v3:c292bf30ee86171f602f997fc1cadc1f functions=12"
+        },
+        {
+          "name": "project_functions",
+          "pass": true,
+          "detail": "functions=12"
+        },
+        {
+          "name": "call_relationships",
+          "pass": true,
+          "detail": "calls=12"
+        },
+        {
+          "name": "qa_answer_evidence",
+          "pass": true,
+          "detail": "record=27 status=answered answer='[1] 和 [7] 表明 `discount_status` 函数在优惠券过期时返回 \"EXPIRED\"。'"
+        },
+        {
+          "name": "qa_history_restore",
+          "pass": true,
+          "detail": "restored_record=27"
+        },
+        {
+          "name": "scenario_generate_confirm_save",
+          "pass": true,
+          "detail": "added=3 confirmed=True"
+        },
+        {
+          "name": "background_diagram_task",
+          "pass": true,
+          "detail": "task=16 status=success diagram=5"
+        }
+      ],
+      "qa_record_id": 27,
+      "scenario_id": 50,
+      "task_id": 16,
+      "diagram_id": 5
+    },
+    {
+      "project": "order_service",
+      "run": 3,
+      "project_id": 11,
+      "project_name": "accept-order_service-3-1797294481-127",
+      "version": "upload:12:v3:c292bf30ee86171f602f997fc1cadc1f",
+      "started_at": "2026-12-15T00:27:57.927090+00:00",
+      "finished_at": "2026-12-15T00:28:25.883699+00:00",
+      "pass": true,
+      "steps": [
+        {
+          "name": "upload_parse",
+          "pass": true,
+          "detail": "project=11 version=upload:12:v3:c292bf30ee86171f602f997fc1cadc1f functions=12"
+        },
+        {
+          "name": "project_functions",
+          "pass": true,
+          "detail": "functions=12"
+        },
+        {
+          "name": "call_relationships",
+          "pass": true,
+          "detail": "calls=12"
+        },
+        {
+          "name": "qa_answer_evidence",
+          "pass": true,
+          "detail": "record=28 status=answered answer='[1] 和 [7] 代码段中都定义了 `discount_status` 函数，用于检查优惠券状态。根据代码逻辑，当优惠券已过期时，`discount_stat'"
+        },
+        {
+          "name": "qa_history_restore",
+          "pass": true,
+          "detail": "restored_record=28"
+        },
+        {
+          "name": "scenario_generate_confirm_save",
+          "pass": true,
+          "detail": "added=3 confirmed=True"
+        },
+        {
+          "name": "background_diagram_task",
+          "pass": true,
+          "detail": "task=18 status=success diagram=6"
+        }
+      ],
+      "qa_record_id": 28,
+      "scenario_id": 53,
+      "task_id": 18,
+      "diagram_id": 6
+    },
+    {
+      "project": "order_service",
+      "run": 4,
+      "project_id": 12,
+      "project_name": "accept-order_service-4-1797294512-310",
+      "version": "upload:13:v3:c292bf30ee86171f602f997fc1cadc1f",
+      "started_at": "2026-12-15T00:28:29.081546+00:00",
+      "finished_at": "2026-12-15T00:28:58.102065+00:00",
+      "pass": true,
+      "steps": [
+        {
+          "name": "upload_parse",
+          "pass": true,
+          "detail": "project=12 version=upload:13:v3:c292bf30ee86171f602f997fc1cadc1f functions=12"
+        },
+        {
+          "name": "project_functions",
+          "pass": true,
+          "detail": "functions=12"
+        },
+        {
+          "name": "call_relationships",
+          "pass": true,
+          "detail": "calls=12"
+        },
+        {
+          "name": "qa_answer_evidence",
+          "pass": true,
+          "detail": "record=29 status=answered answer='[1] 和 [7] 代码段中都定义了 `discount_status` 函数，用于检查优惠券状态。根据代码逻辑，当优惠券已过期时，`discount_stat'"
+        },
+        {
+          "name": "qa_history_restore",
+          "pass": true,
+          "detail": "restored_record=29"
+        },
+        {
+          "name": "scenario_generate_confirm_save",
+          "pass": true,
+          "detail": "added=3 confirmed=True"
+        },
+        {
+          "name": "background_diagram_task",
+          "pass": true,
+          "detail": "task=20 status=success diagram=7"
+        }
+      ],
+      "qa_record_id": 29,
+      "scenario_id": 56,
+      "task_id": 20,
+      "diagram_id": 7
+    },
+    {
+      "project": "order_service",
+      "run": 5,
+      "project_id": 13,
+      "project_name": "accept-order_service-5-1797294544-405",
+      "version": "upload:14:v3:c292bf30ee86171f602f997fc1cadc1f",
+      "started_at": "2026-12-15T00:29:01.252630+00:00",
+      "finished_at": "2026-12-15T00:29:29.240538+00:00",
+      "pass": true,
+      "steps": [
+        {
+          "name": "upload_parse",
+          "pass": true,
+          "detail": "project=13 version=upload:14:v3:c292bf30ee86171f602f997fc1cadc1f functions=12"
+        },
+        {
+          "name": "project_functions",
+          "pass": true,
+          "detail": "functions=12"
+        },
+        {
+          "name": "call_relationships",
+          "pass": true,
+          "detail": "calls=12"
+        },
+        {
+          "name": "qa_answer_evidence",
+          "pass": true,
+          "detail": "record=30 status=answered answer='[1] 和 [7] 代码段中都定义了 `discount_status` 函数，用于检查优惠券状态。根据代码逻辑，当优惠券已过期时，`discount_stat'"
+        },
+        {
+          "name": "qa_history_restore",
+          "pass": true,
+          "detail": "restored_record=30"
+        },
+        {
+          "name": "scenario_generate_confirm_save",
+          "pass": true,
+          "detail": "added=3 confirmed=True"
+        },
+        {
+          "name": "background_diagram_task",
+          "pass": true,
+          "detail": "task=22 status=success diagram=8"
+        }
+      ],
+      "qa_record_id": 30,
+      "scenario_id": 59,
+      "task_id": 22,
+      "diagram_id": 8
+    },
+    {
+      "project": "library_service",
+      "run": 1,
+      "project_id": 14,
+      "project_name": "accept-library_service-1-1797294575-705",
+      "version": "upload:15:v3:289fedf8fabbee7a38a7526e296a931f",
+      "started_at": "2026-12-15T00:29:32.401297+00:00",
+      "finished_at": "2026-12-15T00:29:56.902686+00:00",
+      "pass": true,
+      "steps": [
+        {
+          "name": "upload_parse",
+          "pass": true,
+          "detail": "project=14 version=upload:15:v3:289fedf8fabbee7a38a7526e296a931f functions=13"
+        },
+        {
+          "name": "project_functions",
+          "pass": true,
+          "detail": "functions=13"
+        },
+        {
+          "name": "call_relationships",
+          "pass": true,
+          "detail": "calls=12"
+        },
+        {
+          "name": "qa_answer_evidence",
+          "pass": true,
+          "detail": "record=31 status=answered answer='[1] 根据代码证据[1]，当会员有效但图书没有可借库存时，借阅状态返回 \"NO_COPY\"。'"
+        },
+        {
+          "name": "qa_history_restore",
+          "pass": true,
+          "detail": "restored_record=31"
+        },
+        {
+          "name": "scenario_generate_confirm_save",
+          "pass": true,
+          "detail": "added=3 confirmed=True"
+        },
+        {
+          "name": "background_diagram_task",
+          "pass": true,
+          "detail": "task=24 status=success diagram=9"
+        }
+      ],
+      "qa_record_id": 31,
+      "scenario_id": 62,
+      "task_id": 24,
+      "diagram_id": 9
+    },
+    {
+      "project": "library_service",
+      "run": 2,
+      "project_id": 15,
+      "project_name": "accept-library_service-2-1797294603-393",
+      "version": "upload:16:v3:289fedf8fabbee7a38a7526e296a931f",
+      "started_at": "2026-12-15T00:30:00.112582+00:00",
+      "finished_at": "2026-12-15T00:30:24.454740+00:00",
+      "pass": true,
+      "steps": [
+        {
+          "name": "upload_parse",
+          "pass": true,
+          "detail": "project=15 version=upload:16:v3:289fedf8fabbee7a38a7526e296a931f functions=13"
+        },
+        {
+          "name": "project_functions",
+          "pass": true,
+          "detail": "functions=13"
+        },
+        {
+          "name": "call_relationships",
+          "pass": true,
+          "detail": "calls=12"
+        },
+        {
+          "name": "qa_answer_evidence",
+          "pass": true,
+          "detail": "record=32 status=answered answer='[1] 根据代码证据[1]，当会员有效但图书没有可借库存时，借阅状态返回 \"NO_COPY\"。'"
+        },
+        {
+          "name": "qa_history_restore",
+          "pass": true,
+          "detail": "restored_record=32"
+        },
+        {
+          "name": "scenario_generate_confirm_save",
+          "pass": true,
+          "detail": "added=3 confirmed=True"
+        },
+        {
+          "name": "background_diagram_task",
+          "pass": true,
+          "detail": "task=26 status=success diagram=10"
+        }
+      ],
+      "qa_record_id": 32,
+      "scenario_id": 65,
+      "task_id": 26,
+      "diagram_id": 10
+    },
+    {
+      "project": "library_service",
+      "run": 3,
+      "project_id": 16,
+      "project_name": "accept-library_service-3-1797294630-922",
+      "version": "upload:17:v3:289fedf8fabbee7a38a7526e296a931f",
+      "started_at": "2026-12-15T00:30:27.708957+00:00",
+      "finished_at": "2026-12-15T00:30:54.523618+00:00",
+      "pass": true,
+      "steps": [
+        {
+          "name": "upload_parse",
+          "pass": true,
+          "detail": "project=16 version=upload:17:v3:289fedf8fabbee7a38a7526e296a931f functions=13"
+        },
+        {
+          "name": "project_functions",
+          "pass": true,
+          "detail": "functions=13"
+        },
+        {
+          "name": "call_relationships",
+          "pass": true,
+          "detail": "calls=12"
+        },
+        {
+          "name": "qa_answer_evidence",
+          "pass": true,
+          "detail": "record=33 status=answered answer='[1] 根据代码证据[1]，`borrow_status` 函数的定义如下：\\n```python\\ndef borrow_status(available: bo'"
+        },
+        {
+          "name": "qa_history_restore",
+          "pass": true,
+          "detail": "restored_record=33"
+        },
+        {
+          "name": "scenario_generate_confirm_save",
+          "pass": true,
+          "detail": "added=3 confirmed=True"
+        },
+        {
+          "name": "background_diagram_task",
+          "pass": true,
+          "detail": "task=28 status=success diagram=11"
+        }
+      ],
+      "qa_record_id": 33,
+      "scenario_id": 68,
+      "task_id": 28,
+      "diagram_id": 11
+    },
+    {
+      "project": "library_service",
+      "run": 4,
+      "project_id": 17,
+      "project_name": "accept-library_service-4-1797294661-141",
+      "version": "upload:18:v3:289fedf8fabbee7a38a7526e296a931f",
+      "started_at": "2026-12-15T00:30:57.775979+00:00",
+      "finished_at": "2026-12-15T00:31:21.738374+00:00",
+      "pass": true,
+      "steps": [
+        {
+          "name": "upload_parse",
+          "pass": true,
+          "detail": "project=17 version=upload:18:v3:289fedf8fabbee7a38a7526e296a931f functions=13"
+        },
+        {
+          "name": "project_functions",
+          "pass": true,
+          "detail": "functions=13"
+        },
+        {
+          "name": "call_relationships",
+          "pass": true,
+          "detail": "calls=12"
+        },
+        {
+          "name": "qa_answer_evidence",
+          "pass": true,
+          "detail": "record=34 status=answered answer='[1] 根据代码证据[1]，当会员有效但图书没有可借库存时，借阅状态返回 \"NO_COPY\"。'"
+        },
+        {
+          "name": "qa_history_restore",
+          "pass": true,
+          "detail": "restored_record=34"
+        },
+        {
+          "name": "scenario_generate_confirm_save",
+          "pass": true,
+          "detail": "added=3 confirmed=True"
+        },
+        {
+          "name": "background_diagram_task",
+          "pass": true,
+          "detail": "task=30 status=success diagram=12"
+        }
+      ],
+      "qa_record_id": 34,
+      "scenario_id": 71,
+      "task_id": 30,
+      "diagram_id": 12
+    },
+    {
+      "project": "library_service",
+      "run": 5,
+      "project_id": 18,
+      "project_name": "accept-library_service-5-1797294688-109",
+      "version": "upload:19:v3:289fedf8fabbee7a38a7526e296a931f",
+      "started_at": "2026-12-15T00:31:24.970800+00:00",
+      "finished_at": "2026-12-15T00:31:49.592461+00:00",
+      "pass": true,
+      "steps": [
+        {
+          "name": "upload_parse",
+          "pass": true,
+          "detail": "project=18 version=upload:19:v3:289fedf8fabbee7a38a7526e296a931f functions=13"
+        },
+        {
+          "name": "project_functions",
+          "pass": true,
+          "detail": "functions=13"
+        },
+        {
+          "name": "call_relationships",
+          "pass": true,
+          "detail": "calls=12"
+        },
+        {
+          "name": "qa_answer_evidence",
+          "pass": true,
+          "detail": "record=35 status=answered answer='[1] 根据代码证据[1]，当会员有效但图书没有可借库存时，借阅状态返回 \"NO_COPY\"。'"
+        },
+        {
+          "name": "qa_history_restore",
+          "pass": true,
+          "detail": "restored_record=35"
+        },
+        {
+          "name": "scenario_generate_confirm_save",
+          "pass": true,
+          "detail": "added=3 confirmed=True"
+        },
+        {
+          "name": "background_diagram_task",
+          "pass": true,
+          "detail": "task=32 status=success diagram=13"
+        }
+      ],
+      "qa_record_id": 35,
+      "scenario_id": 74,
+      "task_id": 32,
+      "diagram_id": 13
+    }
+  ]
+}

@@ -1,0 +1,326 @@
+{
+  "schema": "ai-code-visualizer/new-feature-evaluation/scenario-reference/v1",
+  "purpose": "两个固定项目共 20 条人工场景答案。条件与结果按源码路径核对；业务预期是独立设定、待人工复核的业务规则，不作为系统条件/结果自动评分的一部分。",
+  "rubric": {
+    "condition_and_result_correct": "系统场景与人工答案属于同一函数、同一分支真值序列和同一返回/异常行为；条件中的分支文本和真值也须与人工答案一致。",
+    "evidence_valid": "系统场景的证据文件、起止行和源码片段覆盖人工答案的源码依据范围，并能独立对回冻结源码。",
+    "count_once": "每条人工答案最多匹配一条系统场景；遗漏计失败，多余场景不抵扣遗漏，但额外场景也要检查依据。"
+  },
+  "scenarios": [
+    {
+      "id": "S01",
+      "project": "order_service",
+      "function": "payment_status",
+      "file": "payment.py",
+      "kind": "failure",
+      "condition": "paid 成立",
+      "steps": [{"line": 3, "test": "paid", "taken": true}],
+      "input": {"paid": true, "cancelled": true},
+      "behavior": "return 'ALREADY_PAID'",
+      "expected": "已支付订单不能重复支付，应拒绝本次支付。",
+      "evidence_start": 3,
+      "evidence_end": 4
+    },
+    {
+      "id": "S02",
+      "project": "order_service",
+      "function": "payment_status",
+      "file": "payment.py",
+      "kind": "failure",
+      "condition": "paid 不成立 且 cancelled 成立",
+      "steps": [
+        {"line": 3, "test": "paid", "taken": false},
+        {"line": 5, "test": "cancelled", "taken": true}
+      ],
+      "input": {"paid": false, "cancelled": true},
+      "behavior": "return 'CANCELLED'",
+      "expected": "已取消订单不能继续支付，应拒绝本次支付。",
+      "evidence_start": 3,
+      "evidence_end": 6
+    },
+    {
+      "id": "S03",
+      "project": "order_service",
+      "function": "payment_status",
+      "file": "payment.py",
+      "kind": "normal",
+      "condition": "paid 不成立 且 cancelled 不成立",
+      "steps": [
+        {"line": 3, "test": "paid", "taken": false},
+        {"line": 5, "test": "cancelled", "taken": false}
+      ],
+      "input": {"paid": false, "cancelled": false},
+      "behavior": "return 'PAID'",
+      "expected": "未支付且未取消的订单应允许支付。",
+      "evidence_start": 3,
+      "evidence_end": 7
+    },
+    {
+      "id": "S04",
+      "project": "order_service",
+      "function": "discount_status",
+      "file": "payment.py",
+      "kind": "failure",
+      "condition": "expired 成立",
+      "steps": [{"line": 12, "test": "expired", "taken": true}],
+      "input": {"expired": true, "total": 200},
+      "behavior": "return 'EXPIRED'",
+      "expected": "过期优惠券不可用。",
+      "evidence_start": 12,
+      "evidence_end": 13
+    },
+    {
+      "id": "S05",
+      "project": "order_service",
+      "function": "discount_status",
+      "file": "payment.py",
+      "kind": "failure",
+      "condition": "expired 不成立 且 total < 100 成立",
+      "steps": [
+        {"line": 12, "test": "expired", "taken": false},
+        {"line": 14, "test": "total < 100", "taken": true}
+      ],
+      "input": {"expired": false, "total": 99},
+      "behavior": "return 'BELOW_MINIMUM'",
+      "expected": "优惠券未过期但订单金额不足 100 元时不可用。",
+      "evidence_start": 12,
+      "evidence_end": 15
+    },
+    {
+      "id": "S06",
+      "project": "order_service",
+      "function": "discount_status",
+      "file": "payment.py",
+      "kind": "normal",
+      "condition": "expired 不成立 且 total < 100 不成立",
+      "steps": [
+        {"line": 12, "test": "expired", "taken": false},
+        {"line": 14, "test": "total < 100", "taken": false}
+      ],
+      "input": {"expired": false, "total": 100},
+      "behavior": "return 'APPLIED'",
+      "expected": "未过期优惠券满足金额门槛时可用。",
+      "evidence_start": 12,
+      "evidence_end": 16
+    },
+    {
+      "id": "S07",
+      "project": "order_service",
+      "function": "stock_status",
+      "file": "inventory.py",
+      "kind": "failure",
+      "condition": "quantity > stock 成立",
+      "steps": [{"line": 3, "test": "quantity > stock", "taken": true}],
+      "input": {"quantity": 5, "stock": 3},
+      "behavior": "return 'OUT_OF_STOCK'",
+      "expected": "库存不足时应拒绝预留。",
+      "evidence_start": 3,
+      "evidence_end": 4
+    },
+    {
+      "id": "S08",
+      "project": "order_service",
+      "function": "stock_status",
+      "file": "inventory.py",
+      "kind": "normal",
+      "condition": "quantity > stock 不成立",
+      "steps": [{"line": 3, "test": "quantity > stock", "taken": false}],
+      "input": {"quantity": 1, "stock": 1},
+      "behavior": "return 'RESERVED'",
+      "expected": "库存足够时应允许预留。",
+      "evidence_start": 3,
+      "evidence_end": 5
+    },
+    {
+      "id": "S09",
+      "project": "order_service",
+      "function": "shipping_status",
+      "file": "payment.py",
+      "kind": "error",
+      "condition": "weight > 20 成立",
+      "steps": [{"line": 21, "test": "weight > 20", "taken": true}],
+      "input": {"weight": 21},
+      "behavior": "raise ValueError('TOO_HEAVY')",
+      "expected": "包裹重量超过上限时应报错，不生成发货结果。",
+      "evidence_start": 21,
+      "evidence_end": 22
+    },
+    {
+      "id": "S10",
+      "project": "order_service",
+      "function": "shipping_status",
+      "file": "payment.py",
+      "kind": "normal",
+      "condition": "weight > 20 不成立",
+      "steps": [{"line": 21, "test": "weight > 20", "taken": false}],
+      "input": {"weight": 20},
+      "behavior": "return 'STANDARD'",
+      "expected": "包裹重量未超限时应按标准发货流程通过检查。",
+      "evidence_start": 21,
+      "evidence_end": 23
+    },
+    {
+      "id": "S11",
+      "project": "library_service",
+      "function": "borrow_status",
+      "file": "loans.py",
+      "kind": "failure",
+      "condition": "not active 成立",
+      "steps": [{"line": 3, "test": "not active", "taken": true}],
+      "input": {"available": false, "active": false},
+      "behavior": "return 'INACTIVE_MEMBER'",
+      "expected": "失效会员不可借阅，应拒绝。",
+      "evidence_start": 3,
+      "evidence_end": 4
+    },
+    {
+      "id": "S12",
+      "project": "library_service",
+      "function": "borrow_status",
+      "file": "loans.py",
+      "kind": "failure",
+      "condition": "not active 不成立 且 not available 成立",
+      "steps": [
+        {"line": 3, "test": "not active", "taken": false},
+        {"line": 5, "test": "not available", "taken": true}
+      ],
+      "input": {"available": false, "active": true},
+      "behavior": "return 'NO_COPY'",
+      "expected": "会员有效但没有可借库存时不应借出，应提示无库存。",
+      "evidence_start": 3,
+      "evidence_end": 6
+    },
+    {
+      "id": "S13",
+      "project": "library_service",
+      "function": "borrow_status",
+      "file": "loans.py",
+      "kind": "normal",
+      "condition": "not active 不成立 且 not available 不成立",
+      "steps": [
+        {"line": 3, "test": "not active", "taken": false},
+        {"line": 5, "test": "not available", "taken": false}
+      ],
+      "input": {"available": true, "active": true},
+      "behavior": "return 'BORROWED'",
+      "expected": "会员有效且有库存时应允许借阅。",
+      "evidence_start": 3,
+      "evidence_end": 7
+    },
+    {
+      "id": "S14",
+      "project": "library_service",
+      "function": "fine_status",
+      "file": "loans.py",
+      "kind": "error",
+      "condition": "days_late < 0 成立",
+      "steps": [{"line": 12, "test": "days_late < 0", "taken": true}],
+      "input": {"days_late": -1, "lost": false},
+      "behavior": "raise ValueError('INVALID_DAYS')",
+      "expected": "逾期天数为负是无效输入，应报错。",
+      "evidence_start": 12,
+      "evidence_end": 13
+    },
+    {
+      "id": "S15",
+      "project": "library_service",
+      "function": "fine_status",
+      "file": "loans.py",
+      "kind": "failure",
+      "condition": "days_late < 0 不成立 且 lost 成立",
+      "steps": [
+        {"line": 12, "test": "days_late < 0", "taken": false},
+        {"line": 14, "test": "lost", "taken": true}
+      ],
+      "input": {"days_late": 0, "lost": true},
+      "behavior": "return 'REPLACEMENT_FEE'",
+      "expected": "图书丢失按赔偿处理，无论是否逾期。",
+      "evidence_start": 12,
+      "evidence_end": 15
+    },
+    {
+      "id": "S16",
+      "project": "library_service",
+      "function": "fine_status",
+      "file": "loans.py",
+      "kind": "normal",
+      "condition": "days_late < 0 不成立 且 lost 不成立 且 days_late == 0 成立",
+      "steps": [
+        {"line": 12, "test": "days_late < 0", "taken": false},
+        {"line": 14, "test": "lost", "taken": false},
+        {"line": 16, "test": "days_late == 0", "taken": true}
+      ],
+      "input": {"days_late": 0, "lost": false},
+      "behavior": "return 'NO_FINE'",
+      "expected": "未丢失且未逾期不产生罚款。",
+      "evidence_start": 12,
+      "evidence_end": 17
+    },
+    {
+      "id": "S17",
+      "project": "library_service",
+      "function": "fine_status",
+      "file": "loans.py",
+      "kind": "normal",
+      "condition": "days_late < 0 不成立 且 lost 不成立 且 days_late == 0 不成立",
+      "steps": [
+        {"line": 12, "test": "days_late < 0", "taken": false},
+        {"line": 14, "test": "lost", "taken": false},
+        {"line": 16, "test": "days_late == 0", "taken": false}
+      ],
+      "input": {"days_late": 3, "lost": false},
+      "behavior": "return 'FINE'",
+      "expected": "未丢失且逾期应产生罚款。",
+      "evidence_start": 12,
+      "evidence_end": 18
+    },
+    {
+      "id": "S18",
+      "project": "library_service",
+      "function": "reservation_status",
+      "file": "loans.py",
+      "kind": "failure",
+      "condition": "requested <= 0 成立",
+      "steps": [{"line": 23, "test": "requested <= 0", "taken": true}],
+      "input": {"requested": 0, "available": 5},
+      "behavior": "return 'INVALID_QUANTITY'",
+      "expected": "预约数量为 0 或负数应拒绝。",
+      "evidence_start": 23,
+      "evidence_end": 24
+    },
+    {
+      "id": "S19",
+      "project": "library_service",
+      "function": "reservation_status",
+      "file": "loans.py",
+      "kind": "failure",
+      "condition": "requested <= 0 不成立 且 requested > available 成立",
+      "steps": [
+        {"line": 23, "test": "requested <= 0", "taken": false},
+        {"line": 25, "test": "requested > available", "taken": true}
+      ],
+      "input": {"requested": 5, "available": 2},
+      "behavior": "return 'WAITLIST'",
+      "expected": "预约数量超过库存时应进入等待名单。",
+      "evidence_start": 23,
+      "evidence_end": 26
+    },
+    {
+      "id": "S20",
+      "project": "library_service",
+      "function": "reservation_status",
+      "file": "loans.py",
+      "kind": "normal",
+      "condition": "requested <= 0 不成立 且 requested > available 不成立",
+      "steps": [
+        {"line": 23, "test": "requested <= 0", "taken": false},
+        {"line": 25, "test": "requested > available", "taken": false}
+      ],
+      "input": {"requested": 2, "available": 2},
+      "behavior": "return 'RESERVED'",
+      "expected": "预约数量有效且不超过库存时应预留成功。",
+      "evidence_start": 23,
+      "evidence_end": 27
+    }
+  ]
+}

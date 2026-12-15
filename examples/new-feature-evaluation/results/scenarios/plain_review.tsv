@@ -1,0 +1,21 @@
+id	project	function	plain_strict_condition_result	plain_input_result_matches	note
+S01	order_service	payment_status	true	true	有 paid=True 的输入和 ALREADY_PAID 结果。
+S02	order_service	payment_status	false	true	输入为 paid=False、cancelled=True，结果正确，但条件/步骤没有写明 paid=False。
+S03	order_service	payment_status	true	true	条件与结果正确。
+S04	order_service	discount_status	true	true	有 expired=True 的输入和 EXPIRED 结果。
+S05	order_service	discount_status	false	false	没有 expired=False、total<100 得到 BELOW_MINIMUM 的场景；给出了 expired=True 的同类输入。
+S06	order_service	discount_status	true	true	有 expired=False、total=150 的输入和 APPLIED 结果。
+S07	order_service	stock_status	true	true	有数量大于库存的输入和 OUT_OF_STOCK 结果。
+S08	order_service	stock_status	true	true	有数量不超过库存的输入和 RESERVED 结果。
+S09	order_service	shipping_status	true	true	有 weight>20 的输入和 ValueError('TOO_HEAVY') 结果。
+S10	order_service	shipping_status	true	true	有 weight<=20 的输入和 STANDARD 结果。
+S11	library_service	borrow_status	true	true	有 active=False 的输入和 INACTIVE_MEMBER 结果。
+S12	library_service	borrow_status	true	true	步骤给出 active=True、available=False；输入与 NO_COPY 一致。
+S13	library_service	borrow_status	true	true	步骤和输入对应 active=True、available=True；结果为 BORROWED。
+S14	library_service	fine_status	true	true	有 days_late<0 的输入和 INVALID_DAYS 结果。
+S15	library_service	fine_status	false	true	输入 lost=True、days_late=0 可复现 REPLACEMENT_FEE，但条件和步骤遗漏 days_late<0 不成立。
+S16	library_service	fine_status	false	true	输入 days_late=0、lost=False 可复现 NO_FINE，但条件和步骤遗漏前置分支。
+S17	library_service	fine_status	false	true	输入 days_late=1、lost=False 可复现 FINE，但条件和步骤遗漏前置分支。
+S18	library_service	reservation_status	true	true	有 requested<=0 的输入和 INVALID_QUANTITY 结果。
+S19	library_service	reservation_status	true	true	步骤给出 requested<=0 不成立、requested>available 成立；结果为 WAITLIST。
+S20	library_service	reservation_status	true	true	步骤给出两个前置条件均不成立；结果为 RESERVED。

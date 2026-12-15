@@ -1,0 +1,95 @@
+{
+  "started_at": "2026-12-15T00:17:51.563422+00:00",
+  "backend_url": "http://127.0.0.1:8000",
+  "llm": {
+    "base_url": "http://127.0.0.1:11434/v1",
+    "model": "qwen2.5-coder-3b-instruct",
+    "models_endpoint": {
+      "models": [
+        {
+          "name": "qwen2.5-coder-3b-instruct",
+          "model": "qwen2.5-coder-3b-instruct",
+          "modified_at": "",
+          "size": "",
+          "digest": "",
+          "type": "model",
+          "description": "",
+          "tags": [
+            ""
+          ],
+          "capabilities": [
+            "completion"
+          ],
+          "parameters": "",
+          "details": {
+            "parent_model": "",
+            "format": "gguf",
+            "family": "",
+            "families": [
+              ""
+            ],
+            "parameter_size": "",
+            "quantization_level": ""
+          }
+        }
+      ],
+      "object": "list",
+      "data": [
+        {
+          "id": "qwen2.5-coder-3b-instruct",
+          "aliases": [
+            "qwen2.5-coder-3b-instruct"
+          ],
+          "tags": [],
+          "object": "model",
+          "architecture": {
+            "input_modalities": [
+              "text"
+            ],
+            "output_modalities": [
+              "text"
+            ]
+          },
+          "created": 1797293875,
+          "owned_by": "llamacpp",
+          "meta": {
+            "vocab_type": 2,
+            "n_vocab": 151936,
+            "n_ctx": 8192,
+            "n_ctx_train": 32768,
+            "n_embd": 2048,
+            "n_params": 3397103616,
+            "size": 2098976768,
+            "ftype": "Q4_K - Medium"
+          }
+        }
+      ]
+    }
+  },
+  "llm_temperature": 0.1,
+  "finished_at": "2026-12-15T00:21:33.830283+00:00",
+  "kind": "qa",
+  "fixture_sha256": {
+    "qa_reference.json": "7fef4655b64a40b8186f2e66444bb5c876c61cb19087b94eaeb0335487fb1726",
+    "project_manifest.json": "e6c61aba1f98d6f364c96bc416007f2ecc999bea515062293644b60ac1b478e8"
+  },
+  "user_email": "eval-qa-1797293878-c0abe2@example.com",
+  "projects": {
+    "order_service": {
+      "id": 4,
+      "upload_id": 4,
+      "task_id": 5,
+      "version": "upload:4:v3:c292bf30ee86171f602f997fc1cadc1f",
+      "function_count": 12
+    },
+    "library_service": {
+      "id": 5,
+      "upload_id": 5,
+      "task_id": 6,
+      "version": "upload:5:v3:289fedf8fabbee7a38a7526e296a931f",
+      "function_count": 13
+    }
+  },
+  "reference_schema": "ai-code-visualizer/new-feature-evaluation/qa-reference/v1",
+  "plain_system_prompt": "你是代码问答助手。请只依据给出的 Python 项目源码回答问题。如果源码中没有足够证据，请明确说明证据不足，不要推测或编造代码之外的数据。回答简洁，并指出依据所在的文件和函数。"
+}

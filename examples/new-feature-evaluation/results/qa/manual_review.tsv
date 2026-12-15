@@ -1,0 +1,21 @@
+id	project	type	system_correct	system_evidence_valid	plain_correct	system_note	plain_note
+A01	order_service	grounded	false	true	true	首句说 ALREADY_PAID，末句又断言 CANCELLED，结论自相矛盾，判错。	回答正确。
+A02	order_service	grounded	true	true	true	结论正确。	结论正确。
+A03	order_service	grounded	false	true	false	末句仍断言 total=99 返回 APPLIED；按代码应先返回 BELOW_MINIMUM。	同样误判 total=99 的分支。
+A04	order_service	grounded	true	true	true	正确给出 ValueError 和 TOO_HEAVY。	结果正确，但把 shipping_status 错归到 checkout.py，依据表述有误。
+A05	order_service	grounded	true	true	true	正确给出 OUT_OF_STOCK。	结论正确。
+A06	order_service	grounded	false	true	false	只反复描述调用 discount_status，截断前没有给出 EXPIRED。	直接错误地得出 APPLIED。
+A07	order_service	grounded	true	true	true	正确给出 OUT_OF_STOCK。	结论正确。
+A08	order_service	insufficient	true	n/a	false	明确表示没有本周订单数量信息，正确提示证据不足。	编造“本周会有 1 个新订单”及理由。
+A09	order_service	insufficient	true	n/a	true	最终结论是无法从代码得出订单数；额外声称需要调用 report_order/run_checkout 获取订单数，属无依据补充，但作为不足提示主体正确。	正确说明源码无法给出生产订单数。
+A10	order_service	insufficient	false	n/a	true	无分期付款代码，却推断“订单服务支持分期付款”。	明确提示证据不足。
+B01	library_service	grounded	false	true	false	返回 NO_COPY；active=False 时应先返回 INACTIVE_MEMBER。	同样误判为 NO_COPY。
+B02	library_service	grounded	true	true	true	结论正确。	结论正确。
+B03	library_service	grounded	true	true	false	最终结论为抛出异常，且前文包含 ValueError/INVALID_DAYS。	首句称返回 NO_FINE，后文又称抛异常，前后矛盾，判错。
+B04	library_service	grounded	false	true	false	返回 NO_FINE；lost=True 时应先返回 REPLACEMENT_FEE。	同样误判为 NO_FINE。
+B05	library_service	grounded	true	true	true	结论正确。	结论正确。
+B06	library_service	grounded	true	true	true	结论正确。	结论正确。
+B07	library_service	grounded	true	true	true	结论正确。	结论正确。
+B08	library_service	grounded	true	true	true	正确指出 borrow_status，证据覆盖两个函数。	结论正确。
+B09	library_service	insufficient	false	n/a	false	无短信实现却编造多条短信提醒。	同样编造短信提醒。
+B10	library_service	insufficient	true	n/a	true	最终明确表示源码没有新增图书数量信息；中间行号解释冗长。	结论正确。

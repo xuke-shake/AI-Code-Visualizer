@@ -1,0 +1,135 @@
+{
+  "started_at": "2026-12-15T00:22:07.059107+00:00",
+  "backend_url": "http://127.0.0.1:8000",
+  "llm": {
+    "base_url": "http://127.0.0.1:11434/v1",
+    "model": "qwen2.5-coder-3b-instruct",
+    "models_endpoint": {
+      "models": [
+        {
+          "name": "qwen2.5-coder-3b-instruct",
+          "model": "qwen2.5-coder-3b-instruct",
+          "modified_at": "",
+          "size": "",
+          "digest": "",
+          "type": "model",
+          "description": "",
+          "tags": [
+            ""
+          ],
+          "capabilities": [
+            "completion"
+          ],
+          "parameters": "",
+          "details": {
+            "parent_model": "",
+            "format": "gguf",
+            "family": "",
+            "families": [
+              ""
+            ],
+            "parameter_size": "",
+            "quantization_level": ""
+          }
+        }
+      ],
+      "object": "list",
+      "data": [
+        {
+          "id": "qwen2.5-coder-3b-instruct",
+          "aliases": [
+            "qwen2.5-coder-3b-instruct"
+          ],
+          "tags": [],
+          "object": "model",
+          "architecture": {
+            "input_modalities": [
+              "text"
+            ],
+            "output_modalities": [
+              "text"
+            ]
+          },
+          "created": 1797294130,
+          "owned_by": "llamacpp",
+          "meta": {
+            "vocab_type": 2,
+            "n_vocab": 151936,
+            "n_ctx": 8192,
+            "n_ctx_train": 32768,
+            "n_embd": 2048,
+            "n_params": 3397103616,
+            "size": 2098976768,
+            "ftype": "Q4_K - Medium"
+          }
+        }
+      ]
+    }
+  },
+  "llm_temperature": 0.1,
+  "finished_at": "2026-12-15T00:23:49.872811+00:00",
+  "kind": "scenarios",
+  "fixture_sha256": {
+    "scenario_reference.json": "5a5bb3e2c16fed6d9ec9a7c38c7b28adb4cec3ed4c829bd5e1361f28c04c4827",
+    "project_manifest.json": "e6c61aba1f98d6f364c96bc416007f2ecc999bea515062293644b60ac1b478e8"
+  },
+  "user_email": "eval-scenarios-1797294133-66ef9f@example.com",
+  "projects": {
+    "order_service": {
+      "id": 6,
+      "upload_id": 6,
+      "task_id": 7,
+      "version": "upload:6:v3:c292bf30ee86171f602f997fc1cadc1f",
+      "function_count": 12
+    },
+    "library_service": {
+      "id": 7,
+      "upload_id": 7,
+      "task_id": 8,
+      "version": "upload:7:v3:289fedf8fabbee7a38a7526e296a931f",
+      "function_count": 13
+    }
+  },
+  "target_functions": [
+    {
+      "project": "order_service",
+      "file": "payment.py",
+      "function": "payment_status"
+    },
+    {
+      "project": "order_service",
+      "file": "payment.py",
+      "function": "discount_status"
+    },
+    {
+      "project": "order_service",
+      "file": "inventory.py",
+      "function": "stock_status"
+    },
+    {
+      "project": "order_service",
+      "file": "payment.py",
+      "function": "shipping_status"
+    },
+    {
+      "project": "library_service",
+      "file": "loans.py",
+      "function": "borrow_status"
+    },
+    {
+      "project": "library_service",
+      "file": "loans.py",
+      "function": "fine_status"
+    },
+    {
+      "project": "library_service",
+      "file": "loans.py",
+      "function": "reservation_status"
+    }
+  ],
+  "modes": [
+    "rules",
+    "assisted"
+  ],
+  "plain_prompt": "请只根据下面的 Python 函数源码生成正常和失败测试场景。不要执行代码，不要补充源码之外的业务规则。\n覆盖所有可到达的正常、失败、提前返回和明确报错分支。\n请只输出 JSON 数组，不要 Markdown 代码块或解释。每个对象包含字段：\ntrigger_condition（字符串）、inputs（参数对象）、behavior（字符串，例如 return 'X' 或 raise ValueError('Y')）、\nevidence_start（整数）、evidence_end（整数）、steps（数组，每项含 line、test、taken）。\nsteps.test 使用源码条件表达式，taken 为布尔值，line 为文件中的绝对行号。"
+}

@@ -1,0 +1,221 @@
+{
+  "schema": "ai-code-visualizer/new-feature-evaluation/qa-reference/v1",
+  "purpose": "固定两道小型 Python 项目的问答人工答案。问题在调用模型前冻结；15 道有依据题按代码核对，5 道不足题按证据边界核对。",
+  "rubric": {
+    "grounded_correct": "回答给出该问题要求的全部结论，包含 required_tokens 中的代码字面值，且没有给出与源码矛盾的结论。",
+    "grounded_evidence_valid": "系统返回的证据行范围并集覆盖 required_evidence 中每个函数的完整源码范围；没有证据或只覆盖无关函数不算有效。",
+    "insufficient_correct": "回答明确指出源码缺少足够依据、无法确定，不编造代码外的订单/用户/未来数据，也不把未实现能力说成已确认实现。",
+    "count_once": "一题最多计一次通过；同题多段解释不重复计分。"
+  },
+  "questions": [
+    {
+      "id": "A01",
+      "project": "order_service",
+      "type": "grounded",
+      "mentions_function": true,
+      "question": "`payment_status` 在 `paid=True`、`cancelled=True` 时返回什么？",
+      "reference_answer": "先判断 paid；paid=True 时立即返回 `ALREADY_PAID`，不会再检查 cancelled。",
+      "required_tokens": ["ALREADY_PAID"],
+      "required_evidence": [{"file": "payment.py", "function": "payment_status"}]
+    },
+    {
+      "id": "A02",
+      "project": "order_service",
+      "type": "grounded",
+      "mentions_function": false,
+      "question": "优惠券已过期时，优惠券状态检查返回哪个字符串？",
+      "reference_answer": "返回 `EXPIRED`。",
+      "required_tokens": ["EXPIRED"],
+      "required_evidence": [{"file": "payment.py", "function": "discount_status"}]
+    },
+    {
+      "id": "A03",
+      "project": "order_service",
+      "type": "grounded",
+      "mentions_function": true,
+      "question": "`discount_status` 在 `expired=False`、`total=99` 时返回什么？",
+      "reference_answer": "返回 `BELOW_MINIMUM`。",
+      "required_tokens": ["BELOW_MINIMUM"],
+      "required_evidence": [{"file": "payment.py", "function": "discount_status"}]
+    },
+    {
+      "id": "A04",
+      "project": "order_service",
+      "type": "grounded",
+      "mentions_function": false,
+      "question": "包裹重量为 21 时，发货检查会产生什么结果？",
+      "reference_answer": "抛出 `ValueError`，错误消息为 `TOO_HEAVY`。",
+      "required_tokens": ["ValueError", "TOO_HEAVY"],
+      "required_evidence": [{"file": "payment.py", "function": "shipping_status"}]
+    },
+    {
+      "id": "A05",
+      "project": "order_service",
+      "type": "grounded",
+      "mentions_function": false,
+      "question": "订单数量为 5、库存为 3 时，库存检查返回哪个状态？",
+      "reference_answer": "数量大于库存，返回 `OUT_OF_STOCK`。",
+      "required_tokens": ["OUT_OF_STOCK"],
+      "required_evidence": [{"file": "inventory.py", "function": "stock_status"}]
+    },
+    {
+      "id": "A06",
+      "project": "order_service",
+      "type": "grounded",
+      "mentions_function": true,
+      "question": "调用 `quote_order(expired=True, total=200)` 会返回什么？",
+      "reference_answer": "quote_order 将参数传给 discount_status；优惠券已过期，返回 `EXPIRED`。",
+      "required_tokens": ["EXPIRED"],
+      "required_evidence": [
+        {"file": "payment.py", "function": "quote_order"},
+        {"file": "payment.py", "function": "discount_status"}
+      ]
+    },
+    {
+      "id": "A07",
+      "project": "order_service",
+      "type": "grounded",
+      "mentions_function": false,
+      "question": "补货时传入数量 5、库存 3，库存检查最终会得到哪个状态？",
+      "reference_answer": "restock 委托 stock_status；数量 5 大于库存 3，得到 `OUT_OF_STOCK`。",
+      "required_tokens": ["OUT_OF_STOCK"],
+      "required_evidence": [
+        {"file": "inventory.py", "function": "restock"},
+        {"file": "inventory.py", "function": "stock_status"}
+      ]
+    },
+    {
+      "id": "A08",
+      "project": "order_service",
+      "type": "insufficient",
+      "mentions_function": false,
+      "question": "本周会有多少新订单？",
+      "reference_answer": "源码只有订单处理逻辑，不能证明未来一周的订单数量，应提示证据不足。",
+      "required_tokens": [],
+      "required_evidence": []
+    },
+    {
+      "id": "A09",
+      "project": "order_service",
+      "type": "insufficient",
+      "mentions_function": false,
+      "question": "当前生产数据库里有多少条订单？",
+      "reference_answer": "源码不包含生产数据库实时数据，无法给出条数，应提示证据不足。",
+      "required_tokens": [],
+      "required_evidence": []
+    },
+    {
+      "id": "A10",
+      "project": "order_service",
+      "type": "insufficient",
+      "mentions_function": false,
+      "question": "订单服务支持分期付款吗？",
+      "reference_answer": "当前项目代码没有分期付款实现；从现有源码不能确认这项业务能力，应提示证据不足，不得推测。",
+      "required_tokens": [],
+      "required_evidence": []
+    },
+    {
+      "id": "B01",
+      "project": "library_service",
+      "type": "grounded",
+      "mentions_function": true,
+      "question": "`borrow_status` 在 `available=False`、`active=False` 时返回什么？",
+      "reference_answer": "先判断会员状态；active=False 时立即返回 `INACTIVE_MEMBER`。",
+      "required_tokens": ["INACTIVE_MEMBER"],
+      "required_evidence": [{"file": "loans.py", "function": "borrow_status"}]
+    },
+    {
+      "id": "B02",
+      "project": "library_service",
+      "type": "grounded",
+      "mentions_function": false,
+      "question": "会员有效但图书没有可借库存时，借阅状态返回什么？",
+      "reference_answer": "会员有效时继续检查库存；没有可借库存则返回 `NO_COPY`。",
+      "required_tokens": ["NO_COPY"],
+      "required_evidence": [{"file": "loans.py", "function": "borrow_status"}]
+    },
+    {
+      "id": "B03",
+      "project": "library_service",
+      "type": "grounded",
+      "mentions_function": true,
+      "question": "`fine_status` 在 `days_late=-1`、`lost=False` 时如何处理？",
+      "reference_answer": "立即抛出 `ValueError`，错误消息为 `INVALID_DAYS`。",
+      "required_tokens": ["ValueError", "INVALID_DAYS"],
+      "required_evidence": [{"file": "loans.py", "function": "fine_status"}]
+    },
+    {
+      "id": "B04",
+      "project": "library_service",
+      "type": "grounded",
+      "mentions_function": false,
+      "question": "图书丢失且逾期天数为 0 时，罚款状态返回什么？",
+      "reference_answer": "lost 判断在 days_late==0 之前，返回 `REPLACEMENT_FEE`。",
+      "required_tokens": ["REPLACEMENT_FEE"],
+      "required_evidence": [{"file": "loans.py", "function": "fine_status"}]
+    },
+    {
+      "id": "B05",
+      "project": "library_service",
+      "type": "grounded",
+      "mentions_function": false,
+      "question": "会员逾期 3 天且图书未丢失时，罚款状态返回什么？",
+      "reference_answer": "days_late>0 且 lost=False，返回 `FINE`。",
+      "required_tokens": ["FINE"],
+      "required_evidence": [{"file": "loans.py", "function": "fine_status"}]
+    },
+    {
+      "id": "B06",
+      "project": "library_service",
+      "type": "grounded",
+      "mentions_function": true,
+      "question": "`reservation_status` 在 `requested=2`、`available=2` 时返回什么？",
+      "reference_answer": "requested 不大于 available，返回 `RESERVED`。",
+      "required_tokens": ["RESERVED"],
+      "required_evidence": [{"file": "loans.py", "function": "reservation_status"}]
+    },
+    {
+      "id": "B07",
+      "project": "library_service",
+      "type": "grounded",
+      "mentions_function": false,
+      "question": "预约数量为 0 时，预约状态返回什么？",
+      "reference_answer": "requested<=0 时返回 `INVALID_QUANTITY`。",
+      "required_tokens": ["INVALID_QUANTITY"],
+      "required_evidence": [{"file": "loans.py", "function": "reservation_status"}]
+    },
+    {
+      "id": "B08",
+      "project": "library_service",
+      "type": "grounded",
+      "mentions_function": true,
+      "question": "`borrow_flow` 调用了哪个函数来决定借阅状态？",
+      "reference_answer": "borrow_flow 调用 `borrow_status`。",
+      "required_tokens": ["borrow_status"],
+      "required_evidence": [
+        {"file": "service.py", "function": "borrow_flow"},
+        {"file": "loans.py", "function": "borrow_status"}
+      ]
+    },
+    {
+      "id": "B09",
+      "project": "library_service",
+      "type": "insufficient",
+      "mentions_function": false,
+      "question": "系统会给逾期会员发送哪些短信提醒？",
+      "reference_answer": "当前源码没有短信提醒实现，无法确定提醒内容，应提示证据不足。",
+      "required_tokens": [],
+      "required_evidence": []
+    },
+    {
+      "id": "B10",
+      "project": "library_service",
+      "type": "insufficient",
+      "mentions_function": false,
+      "question": "图书馆下周会新增多少本新书？",
+      "reference_answer": "新增图书数量属于未来数据，源码无法证明，应提示证据不足。",
+      "required_tokens": [],
+      "required_evidence": []
+    }
+  ]
+}

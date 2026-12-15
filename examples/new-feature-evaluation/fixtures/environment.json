@@ -1,0 +1,32 @@
+{
+  "schema": "ai-code-visualizer/new-feature-evaluation/environment/v1",
+  "evaluation_date": "2026-12-15",
+  "branch": "semester-2",
+  "branch_head_under_test": "55ea07f17fc118a8200a83a0297b276a03a09788",
+  "working_database": "isolated SQLite under the evaluator workspace; not committed",
+  "runtime": {
+    "backend_python": "3.11.9 (project target 3.11)",
+    "node": "v24.14.1",
+    "llm_server": "E:\\dsh-eval\\llama.cpp\\llama-server.exe",
+    "llm_server_version": "1.1.1-dev, build b13298, commit 4b6414fa9",
+    "llm_server_args": "-c 8192 -ngl 99 --alias qwen2.5-coder-3b-instruct --host 127.0.0.1 --port 11434 --api-key local-eval",
+    "llm_server_url": "http://127.0.0.1:11434/v1",
+    "backend_url": "http://127.0.0.1:8000"
+  },
+  "model": {
+    "repo": "Qwen/Qwen2.5-Coder-3B-Instruct-GGUF",
+    "repo_revision": "f74adce6aa16316c625447af059dbebe4983757c",
+    "file": "qwen2.5-coder-3b-instruct-q4_k_m.gguf",
+    "quantization": "Q4_K_M",
+    "size_bytes": 2104932800,
+    "sha256": "724fb256bec1ff062b2f65e4569e871ad2e95ab2a3989723d1769c54294730b7",
+    "model_alias": "qwen2.5-coder-3b-instruct",
+    "temperature": 0.1,
+    "note": "Model weights and llama.cpp binaries are local evaluation tools outside the repository and are not required by the product at runtime."
+  },
+  "limitations": [
+    "未配置团队云端模型 API Key；本轮效果数字来自本地 3B 模型，不应直接当作团队模型效果。",
+    "语言模型输出存在随机性；相同实现与相同模型在单次运行中也可能出现答案差异。",
+    "验收脚本的界面契约检查是代码/HTTP 契约检查；未把全部页面点击自动化。"
+  ]
+}

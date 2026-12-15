@@ -1,0 +1,27 @@
+{
+  "schema": "ai-code-visualizer/new-feature-evaluation/call-check/v1",
+  "projects": {
+    "order_service": {
+      "expected": 12,
+      "actual": 12,
+      "matched": 12,
+      "missing": [],
+      "unexpected": [],
+      "functions": 12,
+      "control_flows": 5
+    },
+    "library_service": {
+      "expected": 12,
+      "actual": 12,
+      "matched": 12,
+      "missing": [],
+      "unexpected": [],
+      "functions": 13,
+      "control_flows": 5
+    }
+  },
+  "user_email": "eval-calls-1797294726-344e69@example.com",
+  "total_expected": 24,
+  "total_matched": 24,
+  "passed": true
+}

@@ -1,0 +1,157 @@
+{
+  "schema": "ai-code-visualizer/new-feature-evaluation/project-manifest/v1",
+  "projects": {
+    "library_service": {
+      "files": {
+        "controller.py": {
+          "sha256": "5f6f4343f16a1df79d746cb806b7d85805fb8b95bfff17f386d25b739a58aaa6",
+          "lines": 22
+        },
+        "fees.py": {
+          "sha256": "30089076159973cac8447ca2a59f7117d1e602410da1f2cf7dfdf215cf5a6122",
+          "lines": 20
+        },
+        "loans.py": {
+          "sha256": "d6a71455496c8ce348ae0c4190ef84a123b36289247dc696c6845c55aeb7ab7d",
+          "lines": 27
+        },
+        "service.py": {
+          "sha256": "aa7861a5c9b29b8e363c67261e45be105acb250d28a859569397bec252f042a8",
+          "lines": 16
+        },
+        "worker.py": {
+          "sha256": "74155103d677472300253b9205402d405346a71d7f5a9c52450f3ac2ad328e94",
+          "lines": 12
+        }
+      },
+      "function_ranges": {
+        "controller.py::handle_borrow": [
+          5,
+          7
+        ],
+        "controller.py::handle_fines": [
+          10,
+          12
+        ],
+        "controller.py::handle_reserve": [
+          15,
+          17
+        ],
+        "controller.py::direct_check": [
+          20,
+          22
+        ],
+        "fees.py::overdue_report": [
+          4,
+          6
+        ],
+        "fees.py::member_summary": [
+          9,
+          20
+        ],
+        "loans.py::borrow_status": [
+          1,
+          7
+        ],
+        "loans.py::fine_status": [
+          10,
+          18
+        ],
+        "loans.py::reservation_status": [
+          21,
+          27
+        ],
+        "service.py::borrow_flow": [
+          4,
+          6
+        ],
+        "service.py::fine_flow": [
+          9,
+          11
+        ],
+        "service.py::reserve_flow": [
+          14,
+          16
+        ],
+        "worker.py::nightly": [
+          4,
+          12
+        ]
+      }
+    },
+    "order_service": {
+      "files": {
+        "checkout.py": {
+          "sha256": "d846519485cabae4054d2b78d554aa4aedd3370a75d8873bfd0258f04c3f919c",
+          "lines": 27
+        },
+        "inventory.py": {
+          "sha256": "0af09e6949b8abec0a270b70653d6f4ecbc9905016ab067cc45934a34ddade1a",
+          "lines": 10
+        },
+        "main.py": {
+          "sha256": "0007f4adb6858348f502600d3ed8a37432e55bfd2f6550c030fc7889e7dc10c5",
+          "lines": 11
+        },
+        "payment.py": {
+          "sha256": "5adfb44a0c195e107376c5137b2199c1c111ecdbf0a7f9b3d2eff5e010138f3f",
+          "lines": 28
+        },
+        "reports.py": {
+          "sha256": "9e198dcad4223a835f1dcba19fd8886d2eef7dd2e48ae94f985e6ee5352cb875",
+          "lines": 27
+        }
+      },
+      "function_ranges": {
+        "checkout.py::checkout_order": [
+          5,
+          27
+        ],
+        "inventory.py::stock_status": [
+          1,
+          5
+        ],
+        "inventory.py::restock": [
+          8,
+          10
+        ],
+        "main.py::main_demo": [
+          4,
+          6
+        ],
+        "main.py::checkout_demo": [
+          9,
+          11
+        ],
+        "payment.py::payment_status": [
+          1,
+          7
+        ],
+        "payment.py::discount_status": [
+          10,
+          16
+        ],
+        "payment.py::shipping_status": [
+          19,
+          23
+        ],
+        "payment.py::quote_order": [
+          26,
+          28
+        ],
+        "reports.py::describe_payment": [
+          5,
+          7
+        ],
+        "reports.py::report_order": [
+          10,
+          14
+        ],
+        "reports.py::run_checkout": [
+          17,
+          27
+        ]
+      }
+    }
+  }
+}
