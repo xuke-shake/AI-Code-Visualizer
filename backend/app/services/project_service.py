@@ -18,6 +18,7 @@ from app.models.source_file import SourceFile
 from app.models.symbol import Symbol
 from app.models.upload import Upload
 from app.models.user import User
+from app.services.source_service import archive_legacy_index
 from app.schemas.project import ProjectConfig, ProjectCreate, ProjectUpdate
 from pydantic import ValidationError
 
@@ -133,13 +134,18 @@ class ProjectService:
             if project.repository is None:
                 project.repository = Repository(project_id=project.id)
             if project.repository.upload_id != upload.id:
+                # Serialize legacy evidence capture with index publication before clearing its revision.
+                self.db.execute(update(Project).where(Project.id == project.id)
+                                .values(updated_at=Project.updated_at))
+                self.db.refresh(project)
+                archive_legacy_index(self.db, project)
                 project.repository.upload_id = upload.id
                 project.repository.zip_object_key = None
                 # 显式写入：等待并发解析提交后，也必须覆盖刚发布的旧标记。
                 self.db.execute(
                     update(Project)
                     .where(Project.id == project.id)
-                    .values(status="created", file_count=0, last_index_version=None)
+                    .values(status="created", file_count=0, last_index_version=None, active_parse_task_id=None)
                     .execution_options(synchronize_session="fetch")
                 )
                 self.db.execute(

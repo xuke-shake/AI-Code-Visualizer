@@ -2,12 +2,16 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
-class AnalysisCreate(BaseModel):
+from app.schemas.function_scope import FunctionScopeRequest
+
+
+class AnalysisCreate(FunctionScopeRequest):
     prompt: str = Field(min_length=1, max_length=4000)
     diagram_type: str = Field(default="flowchart", pattern="^(flowchart|sequence|state|architecture)$")
     scope: str | None = Field(default=None, max_length=8000)
     title: str | None = Field(default=None, max_length=128)
     parameters: dict | None = None
+    mode: str = Field(default="sync", pattern="^(sync|async)$")
 
     @field_validator("prompt", mode="before")
     @classmethod
@@ -30,6 +34,13 @@ class AnalysisCreate(BaseModel):
             paths = value["selectedPaths"]
             if paths is not None and (not isinstance(paths, list) or not all(isinstance(item, str) for item in paths)):
                 raise ValueError("selectedPaths必须是字符串列表")
+        if "selectedFunction" in value:
+            target = value["selectedFunction"]
+            if target is None or (isinstance(target, str) and not target.strip()):
+                return {key: item for key, item in value.items() if key != "selectedFunction"}
+            if not isinstance(target, str) or len(target) > 512:
+                raise ValueError("selectedFunction必须是有效的函数名或限定名")
+            value = {**value, "selectedFunction": target.strip()}
         return value
 
 
@@ -40,6 +51,14 @@ class AnalysisStartOut(BaseModel):
     generation_mode: str | None = None
     quality_status: str | None = None
     reason: str | None = None
+
+
+class DiagramVersionOut(BaseModel):
+    id: int
+    title: str
+    diagram_type: str
+    version: int
+    saved_at: datetime
 
 
 class DiagramOut(BaseModel):
@@ -57,17 +76,34 @@ class DiagramOut(BaseModel):
     generation_mode: str | None = None
     quality_status: str | None = None
     generation_reason: str | None = None
+    code_version: str | None = None
+    analysis_task_id: int | None = None
+    analysis_scope: dict | None = None
+    original_generation_mode: str | None = None
+    saved_at: datetime | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class ProjectDiagramOut(DiagramOut):
+    versions: list[DiagramVersionOut]
 
 
 class DiagramUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: str | None = Field(default=None, max_length=128)
     mermaid_code: str | None = Field(default=None, min_length=1)
+    base_version: int | None = Field(default=None, ge=1)
+
+
+class DiagramPreview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mermaid_code: str = Field(min_length=1)
+    base_version: int = Field(ge=1)
 
 
 class ExportRequest(BaseModel):
+    version: int | None = Field(default=None, ge=1)
     format: str = Field(pattern="^(markdown|svg|png|pdf)$")
     filename: str | None = Field(default=None, max_length=128)
 

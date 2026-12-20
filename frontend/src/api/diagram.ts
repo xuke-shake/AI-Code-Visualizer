@@ -1,5 +1,5 @@
-﻿import type { DiagramDetail, DiagramType, ExportResult, GenerateDiagramPayload } from '@/types'
-import type { GenerationMetadata } from '@/types'
+import type { DiagramDetail, DiagramType, ExportResult, GenerateDiagramPayload } from '@/types'
+import type { GenerationMetadata, CallSite } from '@/types'
 import { requestData } from './http'
 import { API_BASE_URL, OPERATION_TIMEOUT_MS } from '@/utils/config'
 
@@ -26,12 +26,23 @@ interface BackendDiagram {
   version: number
   is_outdated: boolean
   created_at: string
+  saved_at?: string | null
+  code_version?: string | null
+  analysis_task_id?: number | null
+  versions?: Array<{ id: number; title: string; diagram_type: BackendDiagramType; version: number; saved_at: string }>
   generation_mode?: string | null
   quality_status?: string | null
   generation_reason?: string | null
 }
 
 interface BackendNodeSource {
+  node_id?: string | null
+  object_label?: string | null
+  structure_from?: string[]
+  calls_from?: Record<string, CallSite[]>
+  line_ranges?: [number, number][]
+  code_version?: string | null
+  object_type?: string | null
   file_id?: number | string | null
   symbol_id?: number | string | null
   file_hash?: string | null
@@ -69,23 +80,33 @@ function toFrontendDiagramType(type: BackendDiagramType): DiagramType {
   return 'flowchart'
 }
 
+function toSourceMap(mapping: BackendDiagram['node_mapping_json']): DiagramDetail['sourceMap'] {
+  return Object.fromEntries(Object.entries(mapping || {}).filter(([, value]) => value && typeof value === 'object').map(([key, value]) => {
+    const verified = value.node_id === key && typeof value.object_label === 'string'
+      && !value.unresolved && value.file_path != null && value.code_version != null
+    return [key, {
+      nodeId: value.node_id ?? key,
+      objectLabel: value.object_label,
+      structureFrom: verified ? value.structure_from : undefined,
+      callsFrom: verified && value.calls_from ? Object.keys(value.calls_from) : undefined,
+      callSites: verified ? value.calls_from : undefined,
+      lineRanges: verified ? value.line_ranges : undefined,
+      codeVersion: verified ? value.code_version : null,
+      objectType: value.object_type ?? null,
+      fileId: verified && value.file_id != null ? String(value.file_id) : null,
+      symbolId: verified && value.symbol_id != null ? String(value.symbol_id) : null,
+      fileHash: verified ? value.file_hash : null,
+      filePath: verified ? value.file_path ?? null : null,
+      startLine: verified ? value.start_line ?? null : null,
+      endLine: verified ? value.end_line ?? null : null,
+      code: verified ? value.code ?? '' : '',
+      unresolved: !verified,
+      reason: value.reason || (verified ? undefined : '该对象缺少可核对的源码依据，无法定位'),
+    }]
+  }))
+}
+
 function toDiagramDetail(data: BackendDiagram, generationMetadata?: GenerationMetadata): DiagramDetail {
-  const sourceMap: DiagramDetail['sourceMap'] = {}
-
-  Object.entries(data.node_mapping_json || {}).forEach(([label, value]) => {
-    sourceMap[label] = {
-      fileId: value.file_id == null ? null : String(value.file_id),
-      symbolId: value.symbol_id == null ? null : String(value.symbol_id),
-      fileHash: value.file_hash ?? null,
-      filePath: value.file_path ?? null,
-      startLine: value.start_line ?? null,
-      endLine: value.end_line ?? null,
-      code: value.code ?? '',
-      unresolved: value.unresolved === true || value.file_path == null,
-      reason: value.reason,
-    }
-  })
-
   return {
     id: String(data.id),
     projectId: String(data.project_id),
@@ -94,8 +115,14 @@ function toDiagramDetail(data: BackendDiagram, generationMetadata?: GenerationMe
     mermaidCode: data.mermaid_code,
     version: data.version,
     outdated: data.is_outdated,
-    updatedAt: data.created_at,
-    sourceMap,
+    updatedAt: data.saved_at ?? data.created_at,
+    codeVersion: data.code_version,
+    analysisTaskId: data.analysis_task_id ?? undefined,
+    sourceMap: toSourceMap(data.node_mapping_json),
+    versions: data.versions?.map((item) => ({
+      id: String(item.id), title: item.title, type: toFrontendDiagramType(item.diagram_type),
+      version: item.version, savedAt: item.saved_at,
+    })),
     generationMetadata: generationMetadata ?? (
       data.generation_mode || data.quality_status || data.generation_reason
         ? {
@@ -108,38 +135,50 @@ function toDiagramDetail(data: BackendDiagram, generationMetadata?: GenerationMe
   }
 }
 
-export async function generateDiagramApi(
-  projectId: string,
-  payload: GenerateDiagramPayload,
-): Promise<DiagramDetail> {
-  const start = await requestData<BackendAnalysisStart>({
-    url: `/api/projects/${projectId}/analysis`,
+function postAnalysis(projectId: string, payload: GenerateDiagramPayload, mode: 'sync' | 'async') {
+  return requestData<BackendAnalysisStart>({
+    url: '/api/projects/' + projectId + '/analysis',
     method: 'post',
     timeout: OPERATION_TIMEOUT_MS,
     data: {
       prompt: payload.instruction,
       diagram_type: toBackendDiagramType(payload.type),
       title: payload.instruction.slice(0, 40) || '源码流程图',
+      ...(mode === 'async' ? { mode } : {}),
+      ...(payload.functionId === undefined ? {} : {
+        function_id: payload.functionId,
+        source_revision: payload.sourceRevision,
+      }),
       parameters: {
         selectedPaths: payload.selectedPaths,
+        selectedFunction: payload.selectedFunction,
       },
     },
   })
+}
 
+export async function submitDiagramAnalysisApi(projectId: string, payload: GenerateDiagramPayload): Promise<number> {
+  const start = await postAnalysis(projectId, payload, 'async')
+  return start.task_id
+}
+
+export async function generateDiagramApi(projectId: string, payload: GenerateDiagramPayload): Promise<DiagramDetail> {
+  const start = await postAnalysis(projectId, payload, 'sync')
   if (start.status !== 'success' || !start.diagram_id) {
     throw new Error('后端未返回 diagram_id')
   }
 
-  const diagram = await requestData<BackendDiagram>({
-    url: `/api/diagrams/${start.diagram_id}`,
-    method: 'get',
-  })
-
-  return { ...toDiagramDetail(diagram, {
+  const diagram = await fetchDiagramByIdApi(start.diagram_id, {
     generationMode: start.generation_mode,
     qualityStatus: start.quality_status,
     reason: start.reason,
-  }), analysisTaskId: start.task_id }
+  })
+  return { ...diagram, analysisTaskId: start.task_id }
+}
+
+export async function fetchDiagramByIdApi(diagramId: number, generationMetadata?: GenerationMetadata): Promise<DiagramDetail> {
+  const diagram = await requestData<BackendDiagram>({ url: '/api/diagrams/' + diagramId, method: 'get' })
+  return toDiagramDetail(diagram, generationMetadata)
 }
 
 export async function fetchDiagramApi(projectId: string): Promise<DiagramDetail | null> {
@@ -149,6 +188,24 @@ export async function fetchDiagramApi(projectId: string): Promise<DiagramDetail 
   })
 
   return diagram ? toDiagramDetail(diagram) : null
+}
+
+export async function fetchDiagramVersionApi(projectId: string, diagramId: string, version: number): Promise<DiagramDetail> {
+  const data = await requestData<BackendDiagram>({
+    url: '/api/projects/' + projectId + '/diagrams/' + diagramId + '/versions/' + version,
+    method: 'get',
+  })
+  return toDiagramDetail(data)
+}
+
+export async function previewDiagramMappingApi(diagramId: string, baseVersion: number, code: string, signal: AbortSignal) {
+  const mapping = await requestData<BackendDiagram['node_mapping_json']>({
+    url: '/api/diagrams/' + diagramId + '/preview-mapping',
+    method: 'post',
+    data: { base_version: baseVersion, mermaid_code: code },
+    signal,
+  })
+  return toSourceMap(mapping)
 }
 
 export async function saveDiagramApi(
@@ -162,7 +219,7 @@ export async function saveDiagramApi(
     data: {
       title: payload.title,
       mermaid_code: payload.mermaidCode,
-      // 后端始终以数据库中的图类型为准；此字段仅保留兼容，不作为校验依据。
+      base_version: payload.version,
     },
   })
 
@@ -209,4 +266,11 @@ export async function shareDiagramApi(
   return {
     shareUrl: `${API_BASE_URL}${data.share_url}`,
   }
+}
+
+export function removeDiagramApi(projectId: string, id: string, version: number) {
+  return requestData<{ id: number; deleted: boolean }>({
+    method: 'delete', url: '/api/diagrams/' + id,
+    params: { project_id: projectId, base_version: version },
+  })
 }

@@ -150,6 +150,21 @@ class GitService:
         finally:
             shutil.rmtree(temp_root, ignore_errors=True)
 
+    def current_commit(self, project_id: int) -> str | None:
+        """Return a reproducible source identity for a clean managed checkout."""
+        project_dir = self.project_path(project_id)
+        if not (project_dir / ".git").is_dir() or project_dir.is_symlink():
+            return None
+        try:
+            commit = self._run_git(self._git_command("rev-parse", "--verify", "HEAD"), cwd=project_dir).stdout.strip()
+            changes = self._run_git(
+                self._git_command("status", "--porcelain", "--untracked-files=all"),
+                cwd=project_dir,
+            ).stdout
+        except (GitImportError, UnicodeError):
+            return None
+        return commit if not changes and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit) else None
+
     def update_repository(self, project_dir: Path) -> None:
         self.validate_snapshot(project_dir)
         self._run_git(self._git_command("pull", "--ff-only", "--no-edit"), cwd=project_dir)

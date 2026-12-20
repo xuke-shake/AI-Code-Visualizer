@@ -19,5 +19,7 @@ class CodeChunk(Base):
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     embedding_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    semantic_vector: Mapped[str | None] = mapped_column(Text, nullable=True)
+    index_revision: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
     file = relationship("SourceFile", back_populates="chunks")

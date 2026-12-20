@@ -25,3 +25,18 @@ class Diagram(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
     project = relationship("Project", back_populates="diagrams")
+
+
+class DiagramVersion(Base):
+    __tablename__ = "diagram_versions"
+
+    diagram_id: Mapped[int] = mapped_column(
+        BigInt, ForeignKey("diagrams.id", ondelete="CASCADE"), primary_key=True
+    )
+    version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(128), nullable=False)
+    mermaid_code: Mapped[str] = mapped_column(Text, nullable=False)
+    node_mapping_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    code_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    generation_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    saved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)

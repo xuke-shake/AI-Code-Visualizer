@@ -1,6 +1,6 @@
 from datetime import datetime, timezone, timedelta
 from secrets import token_urlsafe
-from sqlalchemy import exists, select, update
+from sqlalchemy import exists, func, select, update
 from sqlalchemy.orm import Session
 from app.agents.orchestrator import (
     AgentOrchestrator,
@@ -13,15 +13,22 @@ from app.core.exceptions import BadRequestException, ConflictException, Forbidde
 from app.models.agent_run import AgentRun
 from app.models.analysis_task import AnalysisTask
 from app.models.code_chunk import CodeChunk
-from app.models.diagram import Diagram
+from app.models.dependency import Dependency
+from app.models.diagram import Diagram, DiagramVersion
 from app.models.project import Project
 from app.models.repository import Repository
 from app.models.user import User
 from app.models.source_file import SourceFile
 from app.models.symbol import Symbol
 from app.services.index_service import has_current_index
+from app.services.function_scope import get_indexed_function
+from app.services.legacy_diagram_evidence import recover_legacy_mapping
 from app.schemas.diagram import AnalysisCreate, DiagramUpdate
+from app.tools.diagram_evidence import retain_evidence
+from app.services.export_calls import verified_mapping
 from app.tools.mermaid_validator import validate_mermaid
+from app.services.task_source import same_source
+from app.tasks.common import TaskStopped, check_deadline, finish_success, set_stage, sqlite_lock_budget, update_task
 
 
 class DiagramService:
@@ -37,42 +44,119 @@ class DiagramService:
             raise ForbiddenException("无权访问该图表")
         return diagram
 
-    def serialize_diagram(self, diagram: Diagram) -> dict:
-        data = {
-            "id": diagram.id,
-            "project_id": diagram.project_id,
-            "creator_id": diagram.creator_id,
-            "title": diagram.title,
-            "diagram_type": diagram.diagram_type,
-            "prompt": diagram.prompt,
-            "mermaid_code": diagram.mermaid_code,
-            "node_mapping_json": diagram.node_mapping_json,
-            "version": diagram.version,
-            "is_outdated": diagram.is_outdated,
-            "created_at": diagram.created_at,
-            "generation_mode": None,
-            "quality_status": None,
-            "generation_reason": None,
-        }
-        task = (
+    def list_versions(self, project_id: int) -> list[dict]:
+        rows = self.db.execute(
+            select(
+                Diagram.id, DiagramVersion.title, Diagram.diagram_type,
+                DiagramVersion.version, DiagramVersion.saved_at,
+            )
+            .join(DiagramVersion, DiagramVersion.diagram_id == Diagram.id)
+            .where(Diagram.project_id == project_id)
+            .order_by(Diagram.created_at.desc(), Diagram.id.desc(), DiagramVersion.version.desc())
+        ).mappings()
+        return [dict(row) for row in rows]
+
+    def read_version(self, user: User, project_id: int, diagram_id: int, version: int) -> dict:
+        diagram = self.get_diagram(user, diagram_id)
+        if diagram.project_id != project_id:
+            raise NotFoundException("项目中没有该图表")
+        snapshot = self.db.get(DiagramVersion, (diagram_id, version))
+        if snapshot is None:
+            raise NotFoundException("该图表版本暂无已保存的快照")
+        return self.serialize_diagram(diagram, snapshot)
+
+    def _generation_task(self, diagram: Diagram) -> AnalysisTask | None:
+        tasks = (
             self.db.query(AnalysisTask)
             .filter(AnalysisTask.project_id == diagram.project_id, AnalysisTask.task_type == "diagram")
             .order_by(AnalysisTask.created_at.desc())
-            .all()
         )
-        for candidate in task:
-            metadata = candidate.result_json if isinstance(candidate.result_json, dict) else {}
-            if metadata.get("diagram_id") != diagram.id:
-                continue
-            data["generation_mode"] = metadata.get("generation_mode")
-            data["quality_status"] = metadata.get("quality_status")
-            data["generation_reason"] = metadata.get("reason")
-            break
-        if diagram.version > 1:
-            data["generation_mode"] = "edited"
-            data["quality_status"] = None
-            data["generation_reason"] = "编辑后的图表；原始生成来源仅供参考"
-        return data
+        return next((
+            task for task in tasks
+            if isinstance(task.result_json, dict) and task.result_json.get("diagram_id") == diagram.id
+        ), None)
+
+    def _snapshot_mapping(
+        self, diagram: Diagram, version: Diagram | DiagramVersion, task: AnalysisTask | None = None,
+    ) -> dict | None:
+        mapping = version.node_mapping_json
+        if version.version != 1 or not mapping or not any(
+            isinstance(item, dict) and item.get("file_path") and "object_label" not in item
+            for item in mapping.values()
+        ):
+            return mapping
+        task = task or self._generation_task(diagram)
+        if (
+            task is None or task.status != "success" or task.user_id != diagram.creator_id
+            or task.result_json.get("generation_mode") != "structural_fallback"
+            or not any(run.agent_name == "RuleDiagramAgent" and run.status == "success" for run in task.agent_runs)
+        ):
+            return mapping
+        return recover_legacy_mapping(
+            self.db, diagram.project_id, diagram.diagram_type, version.mermaid_code, mapping,
+        )
+
+    def _version_metadata(
+        self, diagram: Diagram, version: Diagram | DiagramVersion, mapping: dict | None,
+    ) -> tuple[str | None, dict]:
+        if isinstance(version, DiagramVersion) and version.generation_json is not None:
+            return version.code_version, version.generation_json
+        task = self._generation_task(diagram)
+        result = task.result_json if task and task.status == "success" else {}
+        revisions = {
+            item["code_version"] for item in (mapping or {}).values()
+            if isinstance(item, dict) and isinstance(item.get("code_version"), str)
+        }
+        if result.get("code_version"):
+            revisions.add(result["code_version"])
+        original_mode = result.get("generation_mode")
+        metadata = {
+            "analysis_task_id": task.id if task else None,
+            "generation_mode": original_mode,
+            "quality_status": result.get("quality_status"),
+            "reason": result.get("reason"),
+            "analysis_scope": result.get("analysis_scope"),
+            "original_generation_mode": original_mode,
+        }
+        if version.version > 1:
+            metadata = self._edited_metadata(metadata)
+        return next(iter(revisions)) if len(revisions) == 1 else None, metadata
+
+    @staticmethod
+    def _edited_metadata(metadata: dict) -> dict:
+        return {
+            **metadata,
+            "generation_mode": "edited",
+            "quality_status": None,
+            "reason": "手工编辑",
+        }
+
+    def serialize_diagram(self, diagram: Diagram, snapshot: DiagramVersion | None = None) -> dict:
+        version = snapshot or self.db.get(DiagramVersion, (diagram.id, diagram.version)) or diagram
+        mapping = self._snapshot_mapping(diagram, version)
+        code_version, metadata = self._version_metadata(diagram, version, mapping)
+        mapping = verified_mapping(version.mermaid_code, mapping, code_version)
+        return {
+            "id": diagram.id,
+            "project_id": diagram.project_id,
+            "creator_id": diagram.creator_id,
+            "title": version.title,
+            "diagram_type": diagram.diagram_type,
+            "prompt": diagram.prompt,
+            "mermaid_code": version.mermaid_code,
+            "node_mapping_json": mapping,
+            "version": version.version,
+            "is_outdated": diagram.is_outdated,
+            "created_at": snapshot.saved_at if snapshot else diagram.created_at,
+            "saved_at": version.saved_at if isinstance(version, DiagramVersion) else diagram.created_at,
+            "code_version": code_version,
+            "analysis_task_id": metadata.get("analysis_task_id"),
+            "analysis_scope": metadata.get("analysis_scope"),
+            "generation_mode": metadata.get("generation_mode"),
+            "quality_status": metadata.get("quality_status"),
+            "generation_reason": metadata.get("reason"),
+            "original_generation_mode": metadata.get("original_generation_mode"),
+        }
 
     def create_analysis(
         self,
@@ -81,17 +165,32 @@ class DiagramService:
         task_id: int,
         payload: AnalysisCreate,
         *,
-        expected_source: tuple[str | None, int | None] | None = None,
+        expected_source: dict | None = None,
+        deadline: float | None = None,
     ) -> Diagram:
+        check_deadline(deadline)
+        task = self.db.get(AnalysisTask, task_id, populate_existing=True)
+        if task is None:
+            raise TaskStopped()
+        if task.status == "pending" and deadline is None:
+            # 保留服务层同步调用入口。后台调用在进入此方法前已经认领任务。
+            set_stage(self.db, task_id, "analyzing", 10, "正在准备分析", from_status="pending")
+            self.db.commit()
+        elif task.status != "running":
+            raise TaskStopped()
         project = self.db.get(Project, project_id)
-        if project is None or not has_current_index(project):
-            raise ConflictException("当前源码尚未完成解析，请先解析后生成")
+        if project is None or (expected_source is not None and not same_source(project, expected_source)):
+            raise ConflictException("原源码版本已变化，请重新提交分析")
+        if not has_current_index(project):
+            raise ConflictException("原源码索引不可用，请重新解析后提交分析")
 
         project_name = project.name
         source_revision = project.last_index_version
         upload_id = project.repository.upload_id if project.repository else None
-        if expected_source is not None and (source_revision, upload_id) != expected_source:
-            raise ConflictException("生成准备期间源码已变化，请重新选择文件后重试")
+        selected_symbol = (
+            get_indexed_function(self.db, project, payload.function_id, payload.source_revision)
+            if payload.function_id is not None else None
+        )
         scope_paths = None
         if payload.parameters and "selectedPaths" in payload.parameters:
             raw_paths = payload.parameters.get("selectedPaths")
@@ -100,17 +199,28 @@ class DiagramService:
                 if not scope_paths:
                     raise AppException("请至少选择一个已解析文件")
 
+        if selected_symbol is not None:
+            function_path = selected_symbol.file.relative_path
+            if scope_paths is not None and function_path not in scope_paths:
+                raise AppException("所选函数不在已选文件中")
+            scope_paths = [function_path]
+
         source_files = (
             self.db.query(SourceFile)
             .filter(SourceFile.project_id == project_id)
             .order_by(SourceFile.relative_path.asc())
             .all()
         )
+        if not source_files and expected_source is not None:
+            raise ConflictException("原代码索引版本不可用，请重新解析后提交分析")
         known_paths = {source_file.relative_path for source_file in source_files}
         if scope_paths is not None and set(scope_paths) - known_paths:
             if expected_source is not None:
                 raise ConflictException("生成准备期间源码或所选文件已变化，请重新选择文件后重试")
             raise AppException("所选文件不属于项目已解析文件")
+        if scope_paths is not None:
+            selected = set(scope_paths)
+            source_files = [source_file for source_file in source_files if source_file.relative_path in selected]
         file_ids = [source_file.id for source_file in source_files]
         symbols = (
             self.db.query(Symbol)
@@ -128,6 +238,44 @@ class DiagramService:
             if file_ids
             else []
         )
+        scope = {
+            "kind": "files" if scope_paths is not None else "project",
+            "paths": [source_file.relative_path for source_file in source_files],
+        }
+        target = (payload.parameters or {}).get("selectedFunction")
+        if selected_symbol is not None or target:
+            files_by_id = {item.id: item for item in source_files}
+            if selected_symbol is None:
+                path, _, name = target.rpartition("::")
+                matches = [
+                    symbol for symbol in symbols
+                    if symbol.kind in ("function", "method") and name in (symbol.name, symbol.qualified_name)
+                    and (not path or path == files_by_id[symbol.file_id].relative_path)
+                ]
+                if not matches:
+                    raise AppException("所选源码中未找到该函数，请核对文件路径和函数限定名")
+                if len(matches) > 1:
+                    raise AppException("所选源码中有多个同名函数，请使用文件路径::函数限定名")
+                symbol = matches[0]
+            else:
+                symbol = selected_symbol
+            source_file = files_by_id[symbol.file_id]
+            scope = {
+                "kind": "function",
+                "paths": [source_file.relative_path],
+                "function": {"path": source_file.relative_path, "name": symbol.name,
+                             "qualified_name": symbol.qualified_name or symbol.name},
+            }
+            if selected_symbol is not None:
+                scope["function"].update(id=symbol.id, start_line=symbol.start_line, end_line=symbol.end_line)
+            source_files = [source_file]
+            symbols = [symbol]
+            chunks = [
+                chunk for chunk in chunks if chunk.file_id == symbol.file_id
+                and chunk.chunk_type == symbol.kind
+                and chunk.start_line == symbol.start_line and chunk.end_line == symbol.end_line
+            ]
+        metadata = {"analysis_scope": scope, "code_version": source_revision if source_files else None}
         snapshot = AnalysisContextSnapshot(
             source_files=tuple(
                 SourceFileContext(
@@ -164,8 +312,21 @@ class DiagramService:
                 )
                 for item in chunks
             ),
+            code_version=source_revision,
+            calls=tuple(self.db.execute(select(
+                Dependency.source_file_id, Dependency.source_symbol_id,
+                Dependency.target_file_id, Dependency.target_symbol_id, Dependency.call_sites,
+            ).where(Dependency.project_id == project_id,
+                    Dependency.relation_type.in_(("calls", "unknown_call")),
+                    Dependency.source_file_id.in_(file_ids)))) if payload.diagram_type == "flowchart" else (),
         )
         self.db.rollback()
+        check_deadline(deadline)
+        if not update_task(self.db, task_id, ("running",), progress=20, message="正在分析已索引的源码",
+                           result_json=metadata):
+            raise TaskStopped()
+        check_deadline(deadline)
+        self.db.commit()
 
         orchestrator = AgentOrchestrator()
         result = orchestrator.run_analysis(
@@ -179,60 +340,93 @@ class DiagramService:
         if not validation.valid:
             raise AppException("Mermaid校验失败: " + "; ".join(validation.errors))
 
-        # The first write in this short transaction is a conditional source guard.
-        # SQLite serializes this write with a concurrent upload replacement; the
-        # diagram and task outcome are committed in the same transaction.
-        source_matches = True
-        if upload_id is not None:
-            source_matches = exists(
-                select(Repository.id).where(
-                    Repository.project_id == project_id,
-                    Repository.upload_id == upload_id,
-                )
-            )
-        guard = self.db.execute(
-            update(Project)
-            .where(
-                Project.id == project_id,
-                Project.status == "ready",
-                Project.last_index_version == source_revision,
-                source_matches,
-            )
-            .values(status="ready")
-        )
-        if guard.rowcount != 1:
-            self.db.rollback()
-            raise ConflictException("生成期间源码已变化，本次结果未发布，请重新解析后重试")
+        with sqlite_lock_budget(self.db, deadline=deadline):
+            set_stage(self.db, task_id, "saving", 80, "正在保存图表", deadline=deadline)
+            self.db.commit()
 
-        diagram = Diagram(
-            project_id=project_id,
-            creator_id=user_id,
-            title=payload.title or payload.prompt[:40],
-            diagram_type=payload.diagram_type,
-            prompt=payload.prompt,
-            mermaid_code=result.mermaid_code,
-            node_mapping_json=result.node_mapping,
-            version=1,
-            is_outdated=False,
-        )
-        self.db.add(diagram)
-        self.db.flush()
-        for item in result.agent_logs:
-            self._record_agent_run(task_id, item)
-        task = self.db.get(AnalysisTask, task_id)
-        if task is None:
-            raise RuntimeError(f"分析任务不存在: task_id={task_id}")
-        task.status = "success"
-        task.progress = 100
-        task.message = "图表生成成功"
-        task.result_json = {
-            "diagram_id": diagram.id,
-            "generation_mode": result.generation_mode,
-            "reason": result.reason,
-            "quality_status": result.quality_status,
-        }
-        task.finished_at = datetime.now(timezone.utc)
-        self.db.commit()
+        with sqlite_lock_budget(self.db, deadline=deadline):
+            # The first write in this short transaction is a conditional source guard.
+            # SQLite serializes this write with a concurrent upload replacement; the
+            # diagram and task outcome are committed in the same transaction.
+            source_matches = True
+            if upload_id is not None or expected_source is not None:
+                source_matches = exists(
+                    select(Repository.id).where(
+                        Repository.project_id == project_id,
+                        Repository.upload_id == upload_id,
+                        Repository.id == expected_source["repository_id"] if expected_source else True,
+                    )
+                )
+            guard = self.db.execute(
+                update(Project)
+                .where(
+                    Project.id == project_id,
+                    Project.status == "ready",
+                    Project.last_index_version == source_revision,
+                    source_matches,
+                )
+                .values(status="ready")
+            )
+            check_deadline(deadline)
+            if guard.rowcount != 1:
+                self.db.rollback()
+                raise ConflictException("生成期间源码已变化，本次结果未发布，请重新提交分析")
+            task = self.db.get(AnalysisTask, task_id, populate_existing=True)
+            if task is None or task.status != "running":
+                raise TaskStopped()
+
+            diagram = Diagram(
+                project_id=project_id,
+                creator_id=user_id,
+                title=payload.title or payload.prompt[:40],
+                diagram_type=payload.diagram_type,
+                prompt=payload.prompt,
+                mermaid_code=result.mermaid_code,
+                node_mapping_json=result.node_mapping,
+                version=1,
+                is_outdated=False,
+            )
+            # SQLite without AUTOINCREMENT can reuse a deleted high rowid. Keep
+            # previously issued result URLs distinct while their tasks exist.
+            if self.db.get_bind().dialect.name == "sqlite":
+                removed = self.db.scalar(select(func.max(
+                    AnalysisTask.result_json["deleted_diagram_id"].as_integer()
+                )).where(AnalysisTask.task_type == "diagram"))
+                if removed:
+                    diagram.id = max(removed, self.db.scalar(select(func.max(Diagram.id))) or 0) + 1
+            self.db.add(diagram)
+            self.db.flush()
+            for item in result.agent_logs:
+                self._record_agent_run(task_id, item)
+            self.db.flush()
+            outcome = {
+                **metadata,
+                "diagram_id": diagram.id,
+                "diagram_version": 1,
+                "generation_mode": result.generation_mode,
+                "reason": result.reason,
+                "quality_status": result.quality_status,
+            }
+            self.db.add(DiagramVersion(
+                diagram_id=diagram.id,
+                version=1,
+                title=diagram.title,
+                mermaid_code=diagram.mermaid_code,
+                node_mapping_json=diagram.node_mapping_json,
+                code_version=metadata["code_version"],
+                generation_json={
+                    "analysis_task_id": task_id,
+                    "analysis_scope": scope,
+                    "generation_mode": result.generation_mode,
+                    "original_generation_mode": result.generation_mode,
+                    "quality_status": result.quality_status,
+                    "reason": result.reason,
+                },
+                saved_at=diagram.created_at,
+            ))
+            self.db.flush()
+            finish_success(self.db, task_id, "图表生成成功", outcome, deadline=deadline)
+            self.db.commit()
         self.db.refresh(diagram)
         return diagram
     
@@ -264,25 +458,83 @@ class DiagramService:
             )
         )
 
+    @staticmethod
+    def _check_base_version(diagram: Diagram, base_version: int | None) -> None:
+        if base_version is not None and diagram.version != base_version:
+            raise ConflictException("图表已有更新版本，请重新加载后再保存")
+
+    def _edited_mapping(self, diagram: Diagram, code: str) -> dict | None:
+        result = validate_mermaid(code, expected_type=diagram.diagram_type)
+        if not result.valid:
+            raise BadRequestException("Mermaid语法错误: " + "; ".join(result.errors))
+        retained = retain_evidence(diagram.mermaid_code, code, self.serialize_diagram(diagram)["node_mapping_json"])
+        file_ids = {item["file_id"] for item in retained.values() if item.get("file_id") is not None}
+        indexed = self.db.execute(
+            select(SourceFile.id, SourceFile.relative_path, SourceFile.file_hash)
+            .where(SourceFile.project_id == diagram.project_id, SourceFile.id.in_(file_ids))
+        ).all() if file_ids else []
+        files = {file_id: (path, digest) for file_id, path, digest in indexed}
+        for node_id, item in list(retained.items()):
+            if not item.get("unresolved") and (
+                not item.get("file_hash")
+                or not item.get("code_version")
+                or files.get(item.get("file_id")) != (item["file_path"], item["file_hash"])
+            ):
+                del retained[node_id]
+        for item in retained.values():
+            if "calls_from" in item:
+                item["calls_from"] = {k: v for k, v in item["calls_from"].items() if k in retained}
+            if "structure_from" in item:
+                item["structure_from"] = [start for start in item["structure_from"] if start in retained]
+        return retained or None
+
+    def preview_mapping(self, user: User, diagram_id: int, base_version: int, code: str) -> dict | None:
+        diagram = self.get_diagram(user, diagram_id)
+        self._check_base_version(diagram, base_version)
+        return self._edited_mapping(diagram, code)
+
     def update_diagram(self, user: User, diagram_id: int, payload: DiagramUpdate) -> Diagram:
         diagram = self.get_diagram(user, diagram_id)
-        data = payload.model_dump(exclude_unset=True)
-        if "node_mapping_json" in data:
-            raise BadRequestException("源码映射由服务端维护")
-        if "mermaid_code" in data and data["mermaid_code"]:
-            result = validate_mermaid(data["mermaid_code"], expected_type=diagram.diagram_type)
-            if not result.valid:
-                raise AppException("Mermaid语法错误: " + "; ".join(result.errors))
-            if data["mermaid_code"] != diagram.mermaid_code:
-                diagram.version += 1
-                # Mermaid edited outside the indexed source is no longer backed by
-                # the previous source mapping.  Never keep stale file/line links.
-                diagram.node_mapping_json = None
-                data.pop("node_mapping_json", None)
-        for key, value in data.items():
-            if value is not None:
-                setattr(diagram, key, value)
-        self.db.commit()
+        self._check_base_version(diagram, payload.base_version)
+        previous_version = diagram.version
+        code = payload.mermaid_code if payload.mermaid_code is not None else diagram.mermaid_code
+        title = payload.title if payload.title is not None else diagram.title
+        if (code, title) == (diagram.mermaid_code, diagram.title):
+            return diagram
+
+        previous = self.db.get(DiagramVersion, (diagram_id, previous_version))
+        old_mapping = self._snapshot_mapping(diagram, previous or diagram)
+        code_version, metadata = self._version_metadata(diagram, previous or diagram, old_mapping)
+        mapping = self._edited_mapping(diagram, code) if code != diagram.mermaid_code else old_mapping
+
+        next_version = previous_version + 1
+        changed = self.db.execute(
+            update(Diagram)
+            .where(Diagram.id == diagram_id, Diagram.version == previous_version)
+            .values(mermaid_code=code, title=title, node_mapping_json=mapping, version=next_version)
+            .execution_options(synchronize_session=False)
+        )
+        if changed.rowcount != 1:
+            self.db.rollback()
+            raise ConflictException("图表已有更新版本，请重新加载后再保存")
+
+        # 已迁移图表已有此快照。兼容通过旧调用方直接插入的当前记录。
+        if previous is None:
+            self.db.add(DiagramVersion(
+                diagram_id=diagram_id, version=previous_version, title=diagram.title,
+                mermaid_code=diagram.mermaid_code, node_mapping_json=diagram.node_mapping_json,
+                code_version=code_version, generation_json=metadata, saved_at=diagram.created_at,
+            ))
+        self.db.add(DiagramVersion(
+            diagram_id=diagram_id, version=next_version, title=title,
+            mermaid_code=code, node_mapping_json=mapping,
+            code_version=code_version, generation_json=self._edited_metadata(metadata),
+        ))
+        try:
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
         self.db.refresh(diagram)
         return diagram
 
@@ -294,3 +546,26 @@ class DiagramService:
         self.db.commit()
         self.db.refresh(diagram)
         return diagram, token
+
+
+    def remove(self, user, diagram_id, project_id, base_version):
+        diagram = self.get_diagram(user, diagram_id)
+        pid = diagram.project_id
+        if project_id is not None and pid != project_id:
+            raise NotFoundException("项目中没有该图表")
+        self._check_base_version(diagram, base_version)
+        changed = self.db.query(Diagram).filter(
+            Diagram.id == diagram_id, Diagram.project_id == pid,
+            Diagram.version == diagram.version, Diagram.created_at == diagram.created_at
+        ).delete(synchronize_session=False)
+        if not changed:
+            self.db.rollback()
+            raise ConflictException("图表已变化，请刷新列表")
+        self.db.query(DiagramVersion).filter(DiagramVersion.diagram_id == diagram_id).delete()
+        for task in self.db.scalars(select(AnalysisTask).where(
+            AnalysisTask.project_id == pid, AnalysisTask.task_type == "diagram"
+        )):
+            result = task.result_json or {}
+            if result.get("diagram_id") == diagram_id:
+                task.result_json = dict(result, diagram_id=None, deleted_diagram_id=diagram_id)
+        self.db.commit()

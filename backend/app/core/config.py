@@ -1,6 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 import json
 
 from pydantic import Field, field_validator, model_validator
@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     git_max_snapshot_size_mb: int = Field(default=500, ge=1)
     git_max_snapshot_file_size_mb: int = Field(default=50, ge=1)
 
+    # 后台分析任务的超时与自测演示延迟（秒）
+    task_timeout_seconds: int = Field(default=600, ge=1, le=3600)
+    task_demo_delay_seconds: float = Field(default=0.0, ge=0, le=3600)
+
     redis_url: str = "redis://localhost:6379/0"
     celery_broker_url: str = "redis://localhost:6379/0"
     celery_result_backend: str = "redis://localhost:6379/1"
@@ -38,6 +42,7 @@ class Settings(BaseSettings):
     # LLM 配置统一由 Settings 读取；支持 auto/rule/model/off，兼容旧的
     # true/false/on/off 环境变量写法。
     llm_enabled: str = "auto"
+    llm_api_format: Literal["chat_completions", "responses"] = "chat_completions"
     llm_api_key: str | None = None
     llm_base_url: str = "https://api.deepseek.com"
     llm_model: str = "deepseek-chat"
@@ -104,11 +109,9 @@ class Settings(BaseSettings):
 
     @property
     def llm_model_enabled(self) -> bool:
-        if self.llm_enabled == "off" or self.llm_enabled == "rule":
-            return False
-        if self.llm_enabled == "model":
-            return bool(self.llm_api_key)
-        return bool(self.llm_api_key)
+        return self.llm_enabled not in {"off", "rule"} and bool(
+            self.llm_api_key and self.llm_api_key.strip()
+        )
 
     @property
     def storage_path(self) -> Path:

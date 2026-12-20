@@ -13,12 +13,16 @@ from app.services.audit_service import AuditService
 from app.services.index_service import IndexService
 from app.services.project_service import ProjectService
 from app.services.task_service import TaskService
+from app.services.task_source import capture_parse_source
+from app.tasks.parse_worker import submit_parse
 from app.services.git_service import GitImportError, GitService
 from app.services.diagram_service import DiagramService
+from app.services.source_service import read_source
+from app.services.function_scope import list_indexed_functions
 from app.core.config import get_settings
 from app.models.source_file import SourceFile
 from app.models.diagram import Diagram
-from app.schemas.diagram import DiagramOut
+from app.schemas.diagram import DiagramOut, DiagramVersionOut, ProjectDiagramOut
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 logger = logging.getLogger(__name__)
@@ -121,16 +125,21 @@ def parse_project(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if payload.mode == "async":
-        raise HTTPException(status_code=400, detail="当前解析接口仅支持同步模式")
     service = ProjectService(db)
     project = service.get_owned(current_user, project_id)
 
-    task = service.create_task(current_user, project, "parse", "解析任务已创建")
-
-    db.flush()
+    source = capture_parse_source(project)
+    background = payload.mode == "async"
+    message = "解析任务已提交，等待后台执行" if background else "解析任务已创建"
+    task = service.create_task(current_user, project, "parse", message)
+    task_id = task.id
+    task.request_json = payload.model_dump()
+    task.source_json = source
     db.commit()
-    db.refresh(task)
+    if background:
+        submit_parse(project_id, task_id)
+        data = TaskStartOut(task_id=task_id, status="pending").model_dump()
+        return success(data, trace_id=request_trace_id(request))
 
     try:
         task = IndexService(db).parse_full(project, task)
@@ -258,6 +267,33 @@ def get_project_tree(
     return success(build_file_tree(files), trace_id=request_trace_id(request))
 
 
+@router.get("/{project_id}/functions")
+def get_project_functions(
+    project_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    project = ProjectService(db).get_owned(current_user, project_id)
+    return success(list_indexed_functions(db, project), trace_id=request_trace_id(request))
+
+
+@router.get("/{project_id}/source")
+def get_versioned_source(
+    project_id: int,
+    request: Request,
+    index_version: str = Query(min_length=1, max_length=64),
+    file_path: str = Query(min_length=1, max_length=512),
+    start_line: int = Query(ge=1),
+    end_line: int = Query(ge=1),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    project = ProjectService(db).get_owned(current_user, project_id)
+    return success(read_source(db, project, index_version, file_path, start_line, end_line),
+                   trace_id=request_trace_id(request))
+
+
 @router.get("/{project_id}/diagram")
 def get_latest_project_diagram(
     project_id: int,
@@ -270,12 +306,50 @@ def get_latest_project_diagram(
     diagram = (
         db.query(Diagram)
         .filter(Diagram.project_id == project_id)
-        .order_by(Diagram.created_at.desc())
+        .order_by(Diagram.created_at.desc(), Diagram.id.desc())
         .first()
     )
 
     if not diagram:
         return success(None, trace_id=request_trace_id(request))
 
-    data = DiagramService(db).serialize_diagram(diagram)
+    service = DiagramService(db)
+    data = service.serialize_diagram(diagram)
+    data["versions"] = service.list_versions(project_id)
+    return success(ProjectDiagramOut.model_validate(data).model_dump(), trace_id=request_trace_id(request))
+
+
+@router.get("/{project_id}/diagram-versions")
+def list_project_diagram_versions(
+    project_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    ProjectService(db).get_owned(current_user, project_id)
+    data = [DiagramVersionOut.model_validate(row).model_dump() for row in DiagramService(db).list_versions(project_id)]
+    return success(data, trace_id=request_trace_id(request))
+
+
+@router.get("/{project_id}/diagrams/{diagram_id}/versions/{version}")
+def get_project_diagram_version(
+    project_id: int,
+    diagram_id: int,
+    version: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    ProjectService(db).get_owned(current_user, project_id)
+    data = DiagramService(db).read_version(current_user, project_id, diagram_id, version)
     return success(DiagramOut.model_validate(data).model_dump(), trace_id=request_trace_id(request))
+
+
+@router.get("/{project_id}/diagrams")
+def list_project_diagrams(project_id: int, request: Request, db: Session = Depends(get_db),
+                          current_user: User = Depends(get_current_user)):
+    ProjectService(db).get_owned(current_user, project_id)
+    diagrams = db.query(Diagram).filter(Diagram.project_id == project_id).order_by(Diagram.id.desc())
+    service = DiagramService(db)
+    data = [DiagramOut.model_validate(service.serialize_diagram(row)).model_dump() for row in diagrams]
+    return success(data, trace_id=request_trace_id(request))

@@ -1,6 +1,7 @@
 import io
 import logging
 import tokenize
+from collections.abc import Callable, Collection
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -9,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.exceptions import AppException
 from app.models.source_file import SourceFile
+from app.parsing.source_lines import split_source_lines
 from app.tools.hash_utils import sha256_text
 from app.tools.zip_safety import _normalise_member_name, IGNORED_PARTS as ZIP_IGNORED_PARTS
 
@@ -63,7 +65,7 @@ def decode_source(raw: bytes, suffix: str) -> str:
 def _line_count(content: str) -> int:
     """按原始文本行定义行数；空文件统一记为 0。"""
 
-    return len(content.splitlines())
+    return len(split_source_lines(content))
 
 
 def _read_member_bytes(
@@ -72,6 +74,7 @@ def _read_member_bytes(
     total_read: int,
     max_member_bytes: int,
     max_total_bytes: int,
+    checkpoint: Callable[[], None] | None = None,
 ) -> tuple[bytes, int]:
     """流式读取成员，并以实际读取字节数执行单文件/总量限制。
 
@@ -88,6 +91,8 @@ def _read_member_bytes(
     chunks: list[bytes] = []
     with archive.open(info, "r") as member:
         while True:
+            if checkpoint is not None:
+                checkpoint()
             # 多读取一个字节以检测伪造/不可信的 ZIP 元数据；该字节也计入
             # 实际读取量，随后立即拒绝，不会继续展开成员。
             remaining_member = max_member_bytes - member_read
@@ -117,7 +122,11 @@ def _scan_limits() -> tuple[int, int]:
 
 def scan_zip(db: Session, project_id: int, zip_path: Path) -> list[dict]:
     """遍历ZIP内文件，过滤后写入source_files表，返回(id, path, language, content)列表"""
-    inventory = scan_zip_inventory(zip_path)
+    return write_inventory(db, project_id, scan_zip_inventory(zip_path))
+
+
+def write_inventory(db: Session, project_id: int, inventory: SourceInventory) -> ScannedFiles:
+    """Publish the prepared inventory with database-backed file identities."""
     results = ScannedFiles(inventory)
     for name, info in inventory.items():
         source_file = SourceFile(
@@ -131,16 +140,22 @@ def scan_zip(db: Session, project_id: int, zip_path: Path) -> list[dict]:
     return results
 
 
-def scan_zip_inventory(zip_path: Path) -> dict[str, dict]:
+def scan_zip_inventory(
+    zip_path: Path, *, checkpoint: Callable[[], None] | None = None, paths: Collection[str] | None = None,
+) -> SourceInventory:
     """只读扫描ZIP，不写数据库。返回 {relative_path: {hash, language, content}}"""
     inventory = SourceInventory()
     max_member_bytes, max_total_bytes = _scan_limits()
     total_read = 0
 
+    if checkpoint is not None:
+        checkpoint()
     with ZipFile(zip_path) as zf:
         for info in zf.infolist():
+            if checkpoint is not None:
+                checkpoint()
             name, is_directory = _normalise_member_name(info.filename)
-            if is_directory:
+            if is_directory or (paths is not None and name not in paths):
                 continue
             parts = set(Path(name).parts)
             if parts & IGNORED_PARTS:
@@ -156,6 +171,7 @@ def scan_zip_inventory(zip_path: Path) -> dict[str, dict]:
                 total_read,
                 max_member_bytes,
                 max_total_bytes,
+                checkpoint,
             )
             try:
                 content = decode_source(content_bytes, suffix)

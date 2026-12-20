@@ -2,15 +2,22 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ensureMermaid, sanitizeMermaidCode } from '@/utils/mermaid'
 import type { MermaidRenderEvent } from '@/types'
+import { extractClickTarget, type DiagramClickPayload } from '@/utils/diagramClick'
+import { applyFlowchartHighlight, clearFlowchartHighlight, getFlowSteps, type FlowStep, type FlowHighlightResult, type HighlightStepTarget } from '@/utils/flowHighlight'
 
 const props = defineProps<{
   code: string
   loading: boolean
   renderRequestKey?: number
+  diagramType?: string
+  highlightedSteps?: HighlightStepTarget[]
 }>()
 
 const emit = defineEmits<{
   nodeClick: [label: string]
+  objectClick: [payload: DiagramClickPayload]
+  highlightApplied: [result: FlowHighlightResult]
+  flowSteps: [items: FlowStep[], code: string, requestKey: number]
   error: [message: string]
   rendered: [event: MermaidRenderEvent]
   pending: [event: MermaidRenderEvent]
@@ -31,27 +38,30 @@ const renderError = ref('')
 let renderSequence = 0
 let successfulRenderSequence = 0
 let successfulRenderCode = ''
+let successfulRequestKey = -1
 let disposed = false
 let fitTimer: ReturnType<typeof setTimeout> | undefined
 let detachNodeClick: (() => void) | null = null
-
-function nodeText(node: Element): string {
-  return (node.querySelector('text')?.textContent || node.textContent || '').replace(/\s+/g, ' ').trim()
-}
 
 function attachNodeClickHandler(): void {
   if (!canvasRef.value) return
   detachNodeClick?.()
   const onClick = (event: Event) => {
+    if (props.loading || successfulRenderCode !== props.code || successfulRequestKey !== (props.renderRequestKey ?? 0)) return
     const target = event.target instanceof Element ? event.target : null
-    const node = target?.closest('g.node, g.actor, g[class*="node"]')
-    if (!node) return
-    const label = nodeText(node)
-    const nodeId = node.getAttribute('id') || ''
-    emit('nodeClick', label || nodeId)
+    const payload = extractClickTarget(target)
+    if (!payload) return
+    emit('nodeClick', payload.label || payload.nodeId || '')
+    emit('objectClick', payload)
   }
   canvasRef.value.addEventListener('click', onClick)
   detachNodeClick = () => canvasRef.value?.removeEventListener('click', onClick)
+}
+function syncHighlights(): void {
+  const svg = canvasRef.value?.querySelector('svg') as SVGElement | null
+  if (!svg) return
+  const result = applyFlowchartHighlight(svg, props.highlightedSteps ?? [], props.diagramType)
+  emit('highlightApplied', result)
 }
 
 async function renderDiagram(): Promise<void> {
@@ -61,6 +71,7 @@ async function renderDiagram(): Promise<void> {
   const requestKey = props.renderRequestKey ?? 0
   successfulRenderSequence = 0
   successfulRenderCode = ''
+  successfulRequestKey = -1
   emit('pending', { requestKey, code: sourceCode, sequence, status: 'pending' })
   canvasRef.value.innerHTML = ''
   detachNodeClick?.()
@@ -82,12 +93,12 @@ async function renderDiagram(): Promise<void> {
     const safeCode = sanitizeMermaidCode(sourceCode)
     const renderId = `mermaid-${Date.now()}-${sequence}`
     const { svg } = await mermaid.render(renderId, safeCode)
-    if (sequence !== renderSequence || !canvasRef.value || props.code !== sourceCode) return
+    if (sequence !== renderSequence || !canvasRef.value || props.code !== sourceCode || (props.renderRequestKey ?? 0) !== requestKey) return
     canvasRef.value.innerHTML = svg
 
     // 等待 SVG 完全渲染到 DOM
     await nextTick()
-    if (sequence !== renderSequence || !canvasRef.value || props.code !== sourceCode) return
+    if (sequence !== renderSequence || !canvasRef.value || props.code !== sourceCode || (props.renderRequestKey ?? 0) !== requestKey) return
     
     // 使用 viewBox 的原始尺寸，避免固定尺寸破坏宽图适配
     const svgElement = canvasRef.value.querySelector('svg')
@@ -107,14 +118,17 @@ async function renderDiagram(): Promise<void> {
 
     // 再等待一小段时间确保 SVG 布局完成
     await new Promise(resolve => setTimeout(resolve, 30))
-    if (disposed || sequence !== renderSequence || !canvasRef.value || props.code !== sourceCode) return
+    if (disposed || sequence !== renderSequence || !canvasRef.value || props.code !== sourceCode || (props.renderRequestKey ?? 0) !== requestKey) return
     autoFit()
     attachNodeClickHandler()
+    syncHighlights()
     successfulRenderSequence = sequence
     successfulRenderCode = sourceCode
+    successfulRequestKey = requestKey
+    emit('flowSteps', props.diagramType === 'flowchart' ? getFlowSteps(svgElement) : [], sourceCode, requestKey)
     emit('rendered', { requestKey, code: sourceCode, sequence, status: 'success' })
   } catch (error) {
-    if (sequence !== renderSequence || !canvasRef.value || props.code !== sourceCode) return
+    if (sequence !== renderSequence || !canvasRef.value || props.code !== sourceCode || (props.renderRequestKey ?? 0) !== requestKey) return
     canvasRef.value.innerHTML = ''
     renderError.value = error instanceof Error ? error.message : 'Mermaid 渲染失败'
     const event: MermaidRenderEvent = { requestKey, code: sourceCode, sequence, status: 'error', message: renderError.value }
@@ -288,10 +302,11 @@ function onWheel(e: WheelEvent): void {
 
 defineExpose({
   getSvgElement: () => {
-    if (disposed || props.loading || !canvasRef.value || successfulRenderSequence !== renderSequence || successfulRenderCode !== props.code || renderError.value) return null
+    if (disposed || props.loading || !canvasRef.value || successfulRenderSequence !== renderSequence || successfulRenderCode !== props.code || successfulRequestKey !== (props.renderRequestKey ?? 0) || renderError.value) return null
     return canvasRef.value.querySelector('svg') as SVGElement | null
   },
   rerender: renderDiagram,
+  clearHighlights: () => clearFlowchartHighlight(canvasRef.value?.querySelector('svg') as SVGElement | null),
 })
 
 // 组件挂载后确保 autoFit 执行一次
@@ -318,6 +333,16 @@ watch(
     await renderDiagram()
   },
   { immediate: true },
+)
+
+watch(
+  () => [props.highlightedSteps, props.diagramType],
+  () => {
+    if (successfulRenderSequence === renderSequence && successfulRenderCode === props.code) {
+      syncHighlights()
+    }
+  },
+  { deep: true },
 )
 </script>
 
@@ -404,5 +429,19 @@ watch(
     flex-direction: column;
     align-items: stretch;
   }
+}
+:deep(.mermaid-host svg g.node.step-highlighted rect),
+:deep(.mermaid-host svg g.node.step-highlighted polygon),
+:deep(.mermaid-host svg g.node.step-highlighted circle),
+:deep(.mermaid-host svg g.node.step-highlighted path) {
+  fill: #fff3cd !important;
+  stroke: #d97706 !important;
+  stroke-width: 3px !important;
+  filter: drop-shadow(0 0 6px rgba(217, 119, 6, 0.45));
+}
+
+:deep(.mermaid-host svg .step-highlight-edge) {
+  stroke: #d97706 !important;
+  stroke-width: 3px !important;
 }
 </style>

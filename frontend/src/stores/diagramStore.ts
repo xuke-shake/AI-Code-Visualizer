@@ -1,93 +1,276 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { fetchDiagramApi, generateDiagramApi, saveDiagramApi, shareDiagramApi } from '@/api/diagram'
-import type { DiagramDetail, ExportType, GenerateDiagramPayload } from '@/types'
+import {
+  fetchDiagramApi, fetchDiagramByIdApi, fetchDiagramVersionApi, generateDiagramApi, previewDiagramMappingApi,
+  saveDiagramApi, shareDiagramApi,
+} from '@/api/diagram'
+import { fetchDiagramVersionsApi } from '@/api/workbench'
+import type { DiagramDetail, DiagramVersionSummary, GenerateDiagramPayload } from '@/types'
+import { resolveNodeSource, type DiagramClickPayload } from '@/utils/diagramClick'
+
+interface RefreshSelection {
+  diagramId: number | null
+  version?: number
+  canApply: () => boolean
+}
+
+function historyKey(diagram: Pick<DiagramDetail, 'id' | 'version'>): string {
+  return diagram.id + ':v' + diagram.version
+}
 
 export const useDiagramStore = defineStore('diagram', () => {
   const currentDiagram = ref<DiagramDetail | null>(null)
   const editorContent = ref('')
-  const selectedNode = ref('')
+  const selectedObject = ref<DiagramClickPayload | null>(null)
   const shareUrl = ref('')
   const loading = ref(false)
+  const saving = ref(false)
   const error = ref('')
-  const dirty = ref(false)
-  const generationMetadata = ref(null as DiagramDetail['generationMetadata'] | null)
-  const savedBaseline = ref('')
   const activeProjectId = ref<string | null>(null)
+  const historyList = ref<Array<DiagramVersionSummary & { historyKey: string }>>([])
+  const latestHistoryKey = ref('')
+  const pendingHistoryKey = ref('')
+  const draftSourceMap = ref<DiagramDetail['sourceMap']>({})
+  let previewRequest: AbortController | undefined
   let requestSequence = 0
+  let opening: { sequence: number; manual: boolean } | undefined
+  let projectVisit = 0
+  let catalogRequest = 0
   let editorRevision = 0
+  let selectionRevision = 0
 
-  const selectedSource = computed(() => currentDiagram.value?.sourceMap?.[selectedNode.value] ?? null)
+  const dirty = computed(() => editorContent.value !== (currentDiagram.value?.mermaidCode ?? ''))
+  const generationMetadata = computed(() => currentDiagram.value?.generationMetadata ?? null)
+  const selectedHistoryKey = computed(() => currentDiagram.value ? historyKey(currentDiagram.value) : '')
+  const isViewingHistory = computed(() => {
+    const diagram = currentDiagram.value
+    return diagram !== null && historyList.value.some((item) => item.id === diagram.id && item.version > diagram.version)
+  })
+  const selectedNode = computed(() => selectedObject.value?.label ?? '')
+  const visibleSourceMap = computed(() => {
+    if (pendingHistoryKey.value) return {}
+    return dirty.value ? draftSourceMap.value : currentDiagram.value?.sourceMap ?? {}
+  })
+  const selectedSource = computed(() =>
+    resolveNodeSource(visibleSourceMap.value, selectedNode.value, selectedObject.value?.candidates),
+  )
+
+  function clearDraftEvidence(): void {
+    previewRequest?.abort()
+    previewRequest = undefined
+    draftSourceMap.value = {}
+  }
+
+  function applyDiagram(diagram: DiagramDetail | null, replaceEditor: boolean): void {
+    clearDraftEvidence()
+    currentDiagram.value = diagram
+    shareUrl.value = diagram?.shareUrl ?? ''
+    if (replaceEditor) {
+      selectionRevision += 1
+      editorContent.value = diagram?.mermaidCode ?? ''
+      selectedObject.value = null
+      editorRevision += 1
+    }
+  }
+
+  function recordLatest(diagram: DiagramDetail): void {
+    catalogRequest += 1
+    const { id, title, type, version, updatedAt } = diagram
+    const summary = { id, title, type, version, savedAt: updatedAt, historyKey: historyKey(diagram) }
+    if (diagram.versions?.length) {
+      mergeCatalog(diagram.versions)
+      if (historyList.value.some((item) => item.historyKey === summary.historyKey)) return
+    }
+    historyList.value = [summary, ...historyList.value.filter((item) => item.historyKey !== summary.historyKey)]
+    latestHistoryKey.value = summary.historyKey
+  }
+
+  function mergeCatalog(versions: DiagramVersionSummary[]): void {
+    if (!versions.length) return
+    const entries = versions.map((item) => ({ ...item, historyKey: historyKey(item) }))
+    const incoming = new Set(entries.map((item) => item.historyKey))
+    historyList.value = [...entries, ...historyList.value.filter((item) => !incoming.has(item.historyKey))]
+    latestHistoryKey.value = entries[0].historyKey
+  }
+
+  async function loadHistoryCatalog(projectId: string): Promise<void> {
+    const visit = projectVisit
+    const sequence = ++catalogRequest
+    try {
+      const versions = await fetchDiagramVersionsApi(projectId)
+      if (visit === projectVisit && sequence === catalogRequest && activeProjectId.value === projectId) {
+        mergeCatalog(versions)
+      }
+    } catch {
+      // Latest/detail responses can still supply the catalog.
+    }
+  }
 
   function isCurrent(projectId: string, sequence: number): boolean {
     return activeProjectId.value === projectId && requestSequence === sequence
   }
 
-  function resetForProject(projectId: string): void {
-    requestSequence += 1
-    activeProjectId.value = projectId
-    currentDiagram.value = null
-    editorContent.value = ''
-    selectedNode.value = ''
-    shareUrl.value = ''
-    error.value = ''
-    dirty.value = false
-    generationMetadata.value = null
-    savedBaseline.value = ''
-    loading.value = false
-    editorRevision = 0
-  }
-
   function dispose(): void {
     requestSequence += 1
+    opening = undefined
+    projectVisit += 1
     activeProjectId.value = null
-    currentDiagram.value = null
-    editorContent.value = ''
-    selectedNode.value = ''
-    shareUrl.value = ''
+    applyDiagram(null, true)
+    historyList.value = []
+    latestHistoryKey.value = ''
+    pendingHistoryKey.value = ''
     error.value = ''
-    dirty.value = false
-    generationMetadata.value = null
-    savedBaseline.value = ''
     loading.value = false
-    editorRevision = 0
+    saving.value = false
   }
 
-  function reset(): void {
+  function resetForProject(projectId: string): void {
     dispose()
+    activeProjectId.value = projectId
   }
 
-  async function fetchDiagram(projectId: string): Promise<void> {
+  async function fetchDiagram(projectId: string, selection?: RefreshSelection): Promise<void> {
+    if (selection && !selection.canApply()) return
     if (activeProjectId.value !== projectId) resetForProject(projectId)
+    if (pendingHistoryKey.value || saving.value || (opening?.manual && opening.sequence === requestSequence)) return
     const sequence = ++requestSequence
-    const revisionAtRequest = editorRevision
-    const dirtyAtRequest = dirty.value
+    const canApply = () => isCurrent(projectId, sequence) && (!selection || selection.canApply())
     loading.value = true
     error.value = ''
     try {
-      const data = await fetchDiagramApi(projectId)
-      if (!isCurrent(projectId, sequence)) return
-      const replacingDirtyIdentity = Boolean(dirty.value && currentDiagram.value && data && currentDiagram.value.id !== data.id)
-      if (replacingDirtyIdentity) return
-      currentDiagram.value = data
-      generationMetadata.value = data?.generationMetadata ?? null
-      savedBaseline.value = data?.mermaidCode ?? ''
-      if (!dirtyAtRequest && editorRevision === revisionAtRequest) editorContent.value = savedBaseline.value
-      shareUrl.value = data?.shareUrl ?? ''
-      selectedNode.value = ''
-      dirty.value = editorContent.value !== savedBaseline.value
+      const latest = await fetchDiagramApi(projectId)
+      if (!canApply()) return
+      const keepHistory = isViewingHistory.value
+      if (latest) recordLatest(latest)
+
+      let data = latest
+      const diagramId = selection?.diagramId
+      if (diagramId != null) {
+        const version = selection?.version
+        const matches = (diagram: DiagramDetail | null) => diagram?.projectId === projectId
+          && diagram.id === String(diagramId) && (version === undefined || diagram.version === version)
+        if (!matches(data)) {
+          data = version === undefined
+            ? await fetchDiagramByIdApi(diagramId)
+            : await fetchDiagramVersionApi(projectId, String(diagramId), version)
+          if (!canApply()) return
+          if (!matches(data)) throw new Error('返回的图表版本与所选版本不一致')
+        }
+      } else if (keepHistory) {
+        return
+      }
+
+      // Refresh staleness without changing the base or source mapping of a draft.
+      if (dirty.value) {
+        if (data && currentDiagram.value && selectedHistoryKey.value === historyKey(data)) {
+          currentDiagram.value.outdated = data.outdated
+        }
+        return
+      }
+      if (data && selectedHistoryKey.value === historyKey(data)) {
+        currentDiagram.value = data
+      } else {
+        applyDiagram(data, true)
+      }
     } catch (cause) {
-      if (isCurrent(projectId, sequence)) error.value = cause instanceof Error ? cause.message : '图表加载失败'
+      if (!canApply()) return
+      error.value = cause instanceof Error ? cause.message : '图表加载失败'
       throw cause
     } finally {
       if (isCurrent(projectId, sequence)) loading.value = false
     }
   }
 
+  function cancelOpenDiagram(): void {
+    if (opening?.sequence !== requestSequence) return
+    requestSequence += 1
+    opening = undefined
+    loading.value = false
+  }
+
+  async function openDiagram(
+    projectId: string,
+    diagramId: number | null,
+    canApply: () => boolean = () => true,
+    version?: number,
+    options: { manual?: boolean; discardDraft?: boolean } = {},
+  ): Promise<boolean> {
+    if (!canApply()) return false
+    if (activeProjectId.value !== projectId) resetForProject(projectId)
+    if (saving.value || (pendingHistoryKey.value && !options.manual)) return false
+    if (options.manual && diagramId !== null && version !== undefined && selectedHistoryKey.value === diagramId + ':v' + version) {
+      requestSequence += 1
+      opening = undefined
+      pendingHistoryKey.value = ''
+      loading.value = false
+      error.value = ''
+      return true
+    }
+    if (dirty.value && !options.discardDraft) return false
+    const sequence = ++requestSequence
+    opening = { sequence, manual: options.manual === true }
+    if (options.manual) pendingHistoryKey.value = ''
+    const revisionAtRequest = editorRevision
+    loading.value = true
+    error.value = ''
+    try {
+      const latest = diagramId === null ? await fetchDiagramApi(projectId) : await fetchDiagramByIdApi(diagramId)
+      if (!isCurrent(projectId, sequence) || !canApply() || editorRevision !== revisionAtRequest) return false
+      if (diagramId === null && !latest) {
+        applyDiagram(null, true)
+        return true
+      }
+      if (!latest || latest.projectId !== projectId || (diagramId !== null && latest.id !== String(diagramId))) {
+        throw new Error('返回的图表与请求的项目或编号不一致')
+      }
+      const diagram = !version || latest.version === version
+        ? latest : await fetchDiagramVersionApi(projectId, latest.id, version)
+      if (!isCurrent(projectId, sequence) || !canApply() || editorRevision !== revisionAtRequest) return false
+      if (diagram.projectId !== projectId || diagram.id !== latest.id || (version && diagram.version !== version)) {
+        throw new Error('返回的图表版本与任务结果不一致')
+      }
+      recordLatest(latest)
+      applyDiagram(diagram, true)
+      return true
+    } catch (cause) {
+      if (!isCurrent(projectId, sequence) || !canApply()) return false
+      error.value = cause instanceof Error ? cause.message : '图表加载失败'
+      throw cause
+    } finally {
+      if (opening?.sequence === sequence) opening = undefined
+      if (isCurrent(projectId, sequence)) loading.value = false
+    }
+  }
+
+  async function selectHistoryVersion(key: string, discardDraft = false): Promise<boolean> {
+    const entry = historyList.value.find((item) => item.historyKey === key)
+    const projectId = activeProjectId.value
+    const changingVersion = key !== selectedHistoryKey.value
+    if (!entry || !projectId || (!changingVersion && !pendingHistoryKey.value)) return false
+    if (changingVersion && dirty.value && !discardDraft) return false
+
+    const sequence = ++requestSequence
+    pendingHistoryKey.value = key
+    error.value = ''
+    loading.value = false
+    try {
+      const diagram = await fetchDiagramVersionApi(projectId, entry.id, entry.version)
+      if (!isCurrent(projectId, sequence)) return false
+      if (diagram.projectId !== projectId || historyKey(diagram) !== key) throw new Error('返回的图表版本与所选版本不一致')
+      if (key !== selectedHistoryKey.value) applyDiagram(diagram, true)
+      return true
+    } catch (cause) {
+      if (isCurrent(projectId, sequence)) error.value = cause instanceof Error ? cause.message : '图表版本加载失败'
+      return false
+    } finally {
+      if (isCurrent(projectId, sequence)) pendingHistoryKey.value = ''
+    }
+  }
+
   async function generateDiagram(projectId: string, payload: GenerateDiagramPayload): Promise<void> {
     if (activeProjectId.value !== projectId) resetForProject(projectId)
-    if (dirty.value) {
-      const failure = new Error('当前图表有未保存编辑，请先保存或刷新后再生成')
+    if (dirty.value || pendingHistoryKey.value || saving.value) {
+      const failure = new Error('当前图表有未保存编辑或正在切换版本，请完成后再生成')
       error.value = failure.message
       throw failure
     }
@@ -98,81 +281,101 @@ export const useDiagramStore = defineStore('diagram', () => {
     try {
       const data = await generateDiagramApi(projectId, payload)
       if (!isCurrent(projectId, sequence)) return
+      recordLatest(data)
       if (editorRevision !== revisionAtRequest && currentDiagram.value) {
-        error.value = '生成结果已返回，但当前仍保留请求前图表的新草稿'
+        error.value = '生成结果已返回，当前仍保留请求前图表的草稿'
         return
       }
-      currentDiagram.value = data
-      generationMetadata.value = data.generationMetadata ?? null
-      savedBaseline.value = data.mermaidCode
-      if (editorRevision === revisionAtRequest) {
-        editorContent.value = data.mermaidCode
-        dirty.value = false
-      } else {
-        dirty.value = editorContent.value !== data.mermaidCode
-      }
-      shareUrl.value = data.shareUrl ?? ''
-      selectedNode.value = ''
+      applyDiagram(data, editorRevision === revisionAtRequest)
     } catch (cause) {
-      if (isCurrent(projectId, sequence)) error.value = cause instanceof Error ? cause.message : '图表生成失败'
+      if (!isCurrent(projectId, sequence)) return
+      error.value = cause instanceof Error ? cause.message : '图表生成失败'
       throw cause
     } finally {
       if (isCurrent(projectId, sequence)) loading.value = false
     }
   }
 
-  async function refreshDiagram(projectId: string): Promise<void> {
-    await fetchDiagram(projectId)
-  }
-
-  async function saveDiagram(projectId: string): Promise<void> {
-    if (!currentDiagram.value || activeProjectId.value !== projectId) {
-      const failure = new Error('当前项目没有可保存的图表')
+  async function saveDiagram(projectId: string): Promise<DiagramDetail | null> {
+    const diagram = currentDiagram.value
+    if (!diagram || activeProjectId.value !== projectId || isViewingHistory.value || pendingHistoryKey.value || loading.value || saving.value) {
+      const failure = new Error(isViewingHistory.value ? '历史版本为只读' : '当前没有可保存的图表')
       error.value = failure.message
       throw failure
     }
-    const diagramId = currentDiagram.value.id
-    const sequence = ++requestSequence
+    const visit = projectVisit
+    const selectionAtRequest = selectionRevision
+    const sameSelection = () => projectVisit === visit && selectionRevision === selectionAtRequest
     const revisionAtRequest = editorRevision
     const contentAtRequest = editorContent.value
-    loading.value = true
+    saving.value = true
     error.value = ''
     try {
-      const saved = await saveDiagramApi(projectId, diagramId, { mermaidCode: contentAtRequest, type: currentDiagram.value.type })
-      if (!isCurrent(projectId, sequence) || currentDiagram.value?.id !== diagramId) return
-      currentDiagram.value = saved
-      generationMetadata.value = saved.generationMetadata ?? null
-      savedBaseline.value = saved.mermaidCode
-      if (editorRevision === revisionAtRequest) editorContent.value = saved.mermaidCode
-      shareUrl.value = saved.shareUrl ?? ''
-      dirty.value = editorContent.value !== savedBaseline.value
-      if (editorRevision === revisionAtRequest && contentAtRequest !== saved.mermaidCode) {
-        dirty.value = true
+      const saved = await saveDiagramApi(projectId, diagram.id, {
+        mermaidCode: contentAtRequest, type: diagram.type, version: diagram.version,
+      })
+      // A history selection can supersede the canvas, but the saved version
+      // still belongs in the catalog while this project visit is active.
+      if (projectVisit !== visit) return null
+      if (saved.projectId !== projectId || saved.id !== diagram.id) throw new Error('返回的保存结果与当前图表不一致')
+      const latest = historyList.value.find((item) => item.historyKey === latestHistoryKey.value)
+      if (!latest || (latest.id === saved.id && saved.version >= latest.version)) {
+        recordLatest(saved)
+      } else if (!historyList.value.some((item) => item.historyKey === historyKey(saved))) {
+        historyList.value.push({
+          id: saved.id, title: saved.title, type: saved.type, version: saved.version,
+          savedAt: saved.updatedAt, historyKey: historyKey(saved),
+        })
       }
+      if (!sameSelection()) return null
+      const newVersion = historyKey(saved) !== selectedHistoryKey.value
+      applyDiagram(saved, editorRevision === revisionAtRequest && newVersion)
+      return saved
     } catch (cause) {
-      if (isCurrent(projectId, sequence)) error.value = cause instanceof Error ? cause.message : '图表保存失败'
+      if (!sameSelection()) return null
+      error.value = cause instanceof Error ? cause.message : '图表保存失败'
       throw cause
     } finally {
-      if (isCurrent(projectId, sequence)) loading.value = false
+      if (projectVisit === visit) saving.value = false
     }
   }
 
   function setEditorContent(value: string): void {
+    if (isViewingHistory.value || pendingHistoryKey.value || value === editorContent.value) return
     editorRevision += 1
+    clearDraftEvidence()
     editorContent.value = value
-    dirty.value = value !== savedBaseline.value
   }
 
-  function selectNode(label: string): void {
-    selectedNode.value = label.trim()
+  async function validateDraftMapping(code: string): Promise<void> {
+    const diagram = currentDiagram.value
+    if (!diagram || code !== editorContent.value || !dirty.value || pendingHistoryKey.value
+      || !Object.values(diagram.sourceMap).some((item) => !item.unresolved && item.filePath)) return
+
+    clearDraftEvidence()
+    const request = new AbortController()
+    previewRequest = request
+    const revision = editorRevision
+    try {
+      const mapping = await previewDiagramMappingApi(diagram.id, diagram.version, code, request.signal)
+      if (previewRequest === request && revision === editorRevision && diagram === currentDiagram.value) {
+        draftSourceMap.value = mapping
+      }
+    } catch {
+      // A failed, cancelled or stale verification leaves the draft's objects unconfirmed.
+    }
+  }
+
+  function selectObject(payload: DiagramClickPayload): void {
+    if (!pendingHistoryKey.value) selectedObject.value = payload
   }
 
   async function share(projectId: string): Promise<string> {
-    if (!currentDiagram.value || activeProjectId.value !== projectId) return ''
-    const sequence = ++requestSequence
-    error.value = ''
+    const diagram = currentDiagram.value
+    if (!diagram || activeProjectId.value !== projectId || isViewingHistory.value || pendingHistoryKey.value) return ''
+    const sequence = requestSequence
     try {
-      const result = await shareDiagramApi(projectId, currentDiagram.value.id)
+      const result = await shareDiagramApi(projectId, diagram.id)
       if (!isCurrent(projectId, sequence)) return ''
       shareUrl.value = result.shareUrl
       return result.shareUrl
@@ -182,13 +385,12 @@ export const useDiagramStore = defineStore('diagram', () => {
     }
   }
 
-  async function exportMermaid(projectId: string, type: ExportType): Promise<void> {
-    if (!currentDiagram.value || activeProjectId.value !== projectId) return
-    // 导出只消费当前已成功渲染的画布；不再依赖后端占位 export 接口。
-    if (!['svg', 'png', 'pdf', 'markdown'].includes(type)) {
-      throw new Error(`不支持的导出格式：${type}`)
-    }
+  return {
+    currentDiagram, editorContent, selectedObject, selectedNode, selectedSource, visibleSourceMap, shareUrl,
+    loading, saving, error, dirty, generationMetadata, historyList, latestHistoryKey, pendingHistoryKey,
+    activeProjectId, selectedHistoryKey, isViewingHistory, resetForProject, dispose, reset: dispose, fetchDiagram, loadHistoryCatalog,
+    refreshDiagram: fetchDiagram, openDiagram, cancelOpenDiagram, selectHistoryVersion, generateDiagram, saveDiagram,
+    setEditorContent, validateDraftMapping, selectObject, share,
   }
-
-  return { currentDiagram, editorContent, selectedNode, selectedSource, shareUrl, loading, error, dirty, generationMetadata, activeProjectId, resetForProject, dispose, reset, fetchDiagram, generateDiagram, refreshDiagram, saveDiagram, setEditorContent, selectNode, share, exportMermaid }
 })
+

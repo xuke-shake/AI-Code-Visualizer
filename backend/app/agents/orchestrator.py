@@ -6,10 +6,12 @@ import time
 
 from sqlalchemy.orm import Session
 
+from app.agents.llm_provider import ModelTimeoutError
 from app.models.code_chunk import CodeChunk
 from app.models.source_file import SourceFile
 from app.models.symbol import Symbol
 from app.core.config import Settings, get_settings
+from app.tools.diagram_evidence import source_problem, normalize_decision_quotes, bind_rule_evidence, read_graph, retain_evidence
 from app.tools.mermaid_validator import validate_mermaid
 
 @dataclass
@@ -61,6 +63,8 @@ class AnalysisContextSnapshot:
     source_files: tuple[SourceFileContext, ...]
     symbols: tuple[SymbolContext, ...]
     chunks: tuple[CodeChunkContext, ...]
+    code_version: str | None = None
+    calls: tuple | None = None
 
 
 def safe_label(text: str, max_len: int = 40) -> str:
@@ -105,6 +109,8 @@ class AgentOrchestrator:
     def _public_llm_error(self, error: str | None) -> str:
         """只把可操作的校验原因展示给用户，不泄露请求 URL、密钥或内部异常。"""
         text = (error or "").strip()
+        if text == "模型调用超时":
+            return f"模型调用超时（单次等待上限 {self.settings.llm_timeout_seconds:g} 秒）"
         safe_markers = ("图表类型不匹配", "缺少合法的Mermaid图表声明", "双引号未闭合", "Mermaid源码不能为空")
         for marker in safe_markers:
             if marker in text:
@@ -189,20 +195,27 @@ class AgentOrchestrator:
 
             # 先用已验证的规则生成器产出稳定结果和精准源码映射，作为兜底。
             start = time.time()
-            rule_mermaid, mapping = self._build_by_type(
-                project_name, prompt, diagram_type, source_files, symbols, chunks
-            )
-            rule_validation = validate_mermaid(rule_mermaid)
-            logs.append(
-                self._log(
-                    "RuleDiagramAgent",
-                    diagram_type,
-                    "规则图生成完成" if rule_validation.valid else ";".join(rule_validation.errors),
-                    start,
-                    None if rule_validation.valid else ";".join(rule_validation.errors),
+            wants_calls = diagram_type == "flowchart" and re.search(r"调用|call graph", prompt or "", re.I)
+            supplemented = 0
+            if wants_calls:
+                from app.parsing.dependency_analyzer import frozen_calls
+                edges = getattr(snapshot, "calls", None)
+                if edges is None:
+                    edges = frozen_calls(source_files, symbols, chunks)
+                rule_mermaid, rule_mapping, coverage = self._build_call_graph(
+                    project_name, source_files, symbols, chunks, edges)
+            else:
+                rule_mermaid, mapping = self._build_by_type(
+                    project_name, prompt, diagram_type, source_files, symbols, chunks
                 )
-            )
-
+                rule_mapping = bind_rule_evidence(rule_mermaid, mapping)
+            rule_validation = validate_mermaid(rule_mermaid)
+            logs.append(self._log(
+                "RuleDiagramAgent", diagram_type,
+                "规则图生成完成" if rule_validation.valid else ";".join(rule_validation.errors),
+                start, None if rule_validation.valid else ";".join(rule_validation.errors),
+            ))
+            mapping = rule_mapping
             final_mermaid = rule_mermaid
             code_context = self._build_code_context(source_files, symbols, chunks, prompt=prompt)
             has_evidence = bool(symbols or chunks)
@@ -227,11 +240,53 @@ class AgentOrchestrator:
                     baseline_mermaid=rule_mermaid,
                 )
                 if llm_mermaid:
-                    final_mermaid = llm_mermaid
-                    mapping = self._augment_mapping_for_mermaid(final_mermaid, mapping, code_context)
+                    candidate = self._augment_mapping_for_mermaid(
+                        llm_mermaid, rule_mapping, code_context, baseline=rule_mermaid
+                    )
+                    # Never invent a link for a renamed object. Keep the original graph
+                    # if the generated one discarded every available source anchor.
+                    require_symbol = any(n.get("symbol_id") and n.get("code")
+                                         for n in rule_mapping.values())
+
+                    def linked(nodes):
+                        return any(n.get("file_path") and n.get("code") and not n.get("unresolved")
+                                   and (not require_symbol or n.get("symbol_id"))
+                                   for n in nodes.values())
+
+                    needs_source = scope_paths is not None or re.search(
+                        r"源码定位|结构图|调用(?:图|关系|结构|链)|代码导航|源码映射|"
+                        r"\b(?:call graph|source map|source navigation|structural diagram)\b",
+                        prompt or "", re.I)
+                    if wants_calls or (needs_source and linked(rule_mapping)):
+                        problem = source_problem(rule_mermaid, llm_mermaid, candidate,
+                                                 snapshot.code_version if snapshot else None)
+                        if not problem and wants_calls:
+                            missing = [(a, b) for b, item in rule_mapping.items()
+                                       for a in item.get("calls_from", {})
+                                       if a not in candidate.get(b, {}).get("calls_from", {})]
+                            if not any(item.get("calls_from") for item in rule_mapping.values()):
+                                problem = "当前范围没有可证明的调用"
+                            elif missing and not any(item.get("calls_from") for item in candidate.values()):
+                                problem = "模型仅包含结构，缺少已索引调用"
+                            elif missing:
+                                llm_mermaid += "".join(f"\n    {a} --> {b}" for a, b in missing)
+                                candidate = self._augment_mapping_for_mermaid(
+                                    llm_mermaid, rule_mapping, code_context, baseline=rule_mermaid)
+                                problem = source_problem(rule_mermaid, llm_mermaid, candidate,
+                                                         snapshot.code_version if snapshot else None)
+                                supplemented = len(missing)
+                        if wants_calls and (len(llm_mermaid) > 44000 or llm_mermaid.count("-->") > 450):
+                            problem = "模型图超出容量限制"
+                        if not linked(candidate) or problem:
+                            llm_mermaid = None
+                            llm_error = "模型图缺少所需的源码定位" + ("，" + problem if problem else "")
+                if llm_mermaid:
+                    final_mermaid, mapping = llm_mermaid, candidate
                     generation_mode = "business"
                     quality_status = "unverified"
                     reason = "LLM 已基于源码上下文生成并通过文本预检查，但未完成业务关系或完整 Mermaid 语法验证"
+                elif (llm_error or "").startswith("模型图缺少所需的源码定位"):
+                    reason = llm_error + "，已回退至可追溯的结构视图，业务关系未经验证"
                 elif self.llm_enabled:
                     reason = (
                         f"{self._public_llm_error(llm_error)}；已回退为仅表示解析结构的结构视图"
@@ -272,6 +327,7 @@ class AgentOrchestrator:
                 review_error = ";".join(validation.errors)
                 if rule_validation.valid:
                     final_mermaid = rule_mermaid
+                    mapping = rule_mapping
                 else:
                     fallback = self._fallback(
                         project_name,
@@ -280,6 +336,7 @@ class AgentOrchestrator:
                         reason="规则图和 LLM 结果均未通过 Mermaid 校验",
                     )
                     final_mermaid = fallback.mermaid_code
+                    mapping = fallback.node_mapping
                 generation_mode = "structural_fallback"
                 quality_status = "degraded"
                 reason = f"{reason}；{review_error}"
@@ -294,6 +351,13 @@ class AgentOrchestrator:
                 )
             )
 
+            if wants_calls:
+                total = sum(len(v.get("calls_from", {})) for v in mapping.values())
+                if not self.llm_enabled:
+                    reason = "LLM 未启用，使用静态解析结果"
+                if generation_mode == "business" and supplemented:
+                    reason += f"；已按静态索引补充模型遗漏的 {supplemented} 条调用"
+                reason += f"；当前视图含 {total} 条静态调用边，{coverage}"
             if "上下文省略" in code_context:
                 reason += "；Provider 上下文已省略部分源码，未展示证据不能作为完整业务依据"
             if "证据不足" in code_context:
@@ -306,6 +370,8 @@ class AgentOrchestrator:
                     f"generation_mode={generation_mode}; quality_status={quality_status}; reason={reason}",
                 )
             )
+            code_version = snapshot.code_version if snapshot is not None else None
+            mapping = self._enrich_node_mapping(mapping, code_version, diagram_type)
             return AgentResult(
                 mermaid_code=final_mermaid,
                 node_mapping=mapping,
@@ -438,7 +504,7 @@ class AgentOrchestrator:
                                    "usage_collected": output.prompt_tokens is not None and output.completion_tokens is not None}
                 output = output.content
             # Local/legacy providers returning only text have unknown usage.
-            mermaid_code = self._strip_markdown_fences(output)
+            mermaid_code = normalize_decision_quotes(self._strip_markdown_fences(output))
 
             if (diagram_type or "").lower() in {"state", "statediagram", "statediagram-v2"}:
                 mermaid_code = self._repair_state_diagram(mermaid_code)
@@ -447,6 +513,8 @@ class AgentOrchestrator:
             if not validation.valid:
                 return None, ";".join(validation.errors)
             return mermaid_code, None
+        except ModelTimeoutError:
+            return None, "模型调用超时"
         except Exception:
             return None, "模型调用或结果校验失败"
     
@@ -593,30 +661,16 @@ class AgentOrchestrator:
                 break
         return "\n".join(hints) or "无"
 
-    def _augment_mapping_for_mermaid(self, mermaid_code: str, mapping: dict, code_context: str) -> dict:
-        """为 LLM 新增的节点保留未定位状态，不伪造源码路径和行号。"""
-
-        unresolved = {
-            "file_id": None,
-            "symbol_id": None,
-            "file_hash": None,
-            "file_path": None,
-            "start_line": None,
-            "end_line": None,
-            "code": "",
-            "unresolved": True,
-            "reason": "LLM 节点未能匹配到已解析文件或符号；需要进一步证据定位",
-        }
-        patterns = [
-            r"\b([A-Za-z][A-Za-z0-9_]*)\s*(?:\[|\(|\{)",
-            r"\bclass\s+([A-Za-z][A-Za-z0-9_]*)",
-            r"\bparticipant\s+([A-Za-z][A-Za-z0-9_]*)",
-            r"\bas\s+([A-Za-z][A-Za-z0-9_]*)",
-        ]
-        for pattern in patterns:
-            for node_id in re.findall(pattern, mermaid_code):
-                mapping.setdefault(node_id, dict(unresolved))
-        return mapping
+    def _augment_mapping_for_mermaid(
+        self, mermaid_code: str, mapping: dict, _code_context: str, *, baseline: str = ""
+    ) -> dict:
+        """源码上下文用于生成，只有保留原定义的对象才继承规则证据。"""
+        confirmed = retain_evidence(baseline, mermaid_code, mapping)
+        graph = read_graph(mermaid_code)
+        if graph:
+            for node_id in graph.objects:
+                confirmed.setdefault(node_id, self._unresolved_source_info("该对象缺少可验证的源码对应关系"))
+        return confirmed
 
     @staticmethod
     def _stable_node_id(prefix: str, file_path: str, qualified_name: str | None = None) -> str:
@@ -674,6 +728,31 @@ class AgentOrchestrator:
         }
 
     @staticmethod
+    def _enrich_node_mapping(
+        mapping: dict,
+        code_version: str | None,
+        diagram_type: str,
+    ) -> dict:
+        """为能对应代码的图对象补齐标识、代码版本与对象类型，抽象对象保持未定位。"""
+        enriched: dict = {}
+        for key, info in mapping.items():
+            if not isinstance(info, dict):
+                enriched[key] = info
+                continue
+            item = dict(info)
+            is_unresolved = bool(item.get("unresolved") or not item.get("file_path"))
+            item["node_id"] = item.get("node_id") or str(key)
+            item["diagram_type"] = diagram_type
+            if is_unresolved:
+                item["code_version"] = None
+                item["object_type"] = "abstract"
+            else:
+                item["code_version"] = code_version or item.get("file_hash")
+                item["object_type"] = "symbol" if item.get("symbol_id") is not None else "file"
+            enriched[key] = item
+        return enriched
+
+    @staticmethod
     def _put_mapping(mapping: dict, key: str, value: dict) -> None:
         """只在没有同名键时写入别名，避免同名符号互相覆盖。"""
 
@@ -723,6 +802,99 @@ class AgentOrchestrator:
             **(usage or {}),
         }
 
+    def _build_call_graph(self, project_name, files, symbols, chunks, edges):
+        """Reserve a complete path to each call endpoint before filling unused space."""
+        header = f'flowchart TD\n    P["项目：{safe_label(project_name)}（结构包含视图）"]'
+        grouped = self._group_chunks_by_file(chunks)
+        by_file = self._group_symbols_by_file(symbols)
+        declarations, parents, ids, objects = {}, {}, {}, {}
+        for file in sorted(files, key=lambda f: f.relative_path):
+            parent = self._stable_node_id("File", file.relative_path)
+            declarations[parent] = f'    P --> {parent}["文件：{safe_label(file.relative_path)}"]'
+            objects[parent] = (file, None)
+            for sym in sorted(by_file.get(file.id, ()), key=lambda s: (s.start_line or 0, s.name, s.id)):
+                key = self._symbol_node_id("Sym", file, sym)
+                ids[file.id, sym.id] = key
+                parents[key] = parent
+                objects[key] = (file, sym)
+                label = safe_label(f"{sym.kind}: {sym.name}")
+                declarations[key] = f'    {parent} --> {key}["{label}"]'
+
+        mapping = {"P": self._unresolved_source_info("项目结构节点不对应单个源码位置")}
+
+        def locate(key):
+            if key not in mapping:
+                file, sym = objects[key]
+                parts = grouped.get(file.id, [])
+                mapping[key] = (self._symbol_source_info(file, sym, parts) if sym
+                                else self._file_source_info(file, parts))
+            return mapping[key]
+
+        candidates = {}
+        outside = unknown = 0
+        for edge in edges:
+            start = ids.get((edge.source_file_id, edge.source_symbol_id))
+            end = ids.get((edge.target_file_id, edge.target_symbol_id))
+            if not start:
+                continue
+            if not edge.target_symbol_id:
+                unknown += len(edge.call_sites or ())
+                continue
+            if not end:
+                outside += 1
+                continue
+            caller, target = locate(start), locate(end)
+            for site in edge.call_sites or ():
+                if (not caller.get("file_hash") or not target.get("file_hash")
+                        or site.get("version") != caller["file_hash"] or site.get("status") != "resolved"
+                        or not site.get("source") or not caller.get("code") or not target.get("code")
+                        or not caller["start_line"] <= site["start_line"] <= site["end_line"] <= caller["end_line"]):
+                    unknown += 1
+                    continue
+                candidates.setdefault((start, end), []).append(
+                    {**site, "evidence": site.get("evidence") or site["source"]})
+
+        selected, calls = set(), {}
+        size = len(header)
+
+        def reserve(keys, link=""):
+            nonlocal size
+            extra = set(keys) - selected
+            if len(selected) + len(calls) + len(extra) + bool(link) > 450:
+                return False
+            cost = sum(1 + len(declarations[k]) for k in extra) + len(link)
+            if size + cost > 44000:
+                return False
+            size += cost
+            selected.update(extra)
+            return True
+
+        for start, end in sorted(candidates):
+            link = f"\n    {start} --> {end}"
+            if reserve((parents[start], start, parents[end], end), link):
+                calls[start, end] = link
+        for key in declarations:
+            if len(selected) + len(calls) >= 450:
+                break
+            reserve((parents.get(key, key), key))
+
+        # Bind only the containment subgraph. Calls have their own site evidence.
+        body = header
+        for key, line in declarations.items():
+            if key in selected:
+                locate(key)
+                body += "\n" + line
+        bound = bind_rule_evidence(body, mapping)
+        for start, end in calls:
+            bound[end].setdefault("calls_from", {})[start] = candidates[start, end]
+        lost = len(candidates) - len(calls)
+        hidden = len(declarations) - len(selected)
+        coverage = f"选区外目标 {outside} 条，未知或证据不足 {unknown} 处，容量省略调用 {lost} 条、包含节点 {hidden} 个"
+        if lost or hidden:
+            coverage += "，请缩小文件选择范围"
+            body += f"\n    %% {coverage}" if size + len(coverage) + 8 <= 44000 else ""
+        return body + "".join(calls.values()), bound, coverage
+
     def _build_flowchart(
         self,
         project_name: str,
@@ -766,41 +938,30 @@ class AgentOrchestrator:
             if not append(f'    {project_node} --> {file_node}["{file_label}"]', edge=True):
                 break
             file_chunks = chunks_by_file.get(source_file.id, [])
-            file_source_info = self._source_info(
-                source_file,
-                code=self._merge_file_chunks(file_chunks),
-                start_line=1,
-                end_line=source_file.line_count or 1,
-            )
+            file_source_info = self._file_source_info(source_file, file_chunks)
             self._put_mapping(mapping, file_node, file_source_info)
             self._put_mapping(mapping, file_label, file_source_info)
             file_symbols = symbols_by_file.get(source_file.id, [])
             if file_symbols:
-                for symbol in file_symbols[:8]:
+                for symbol in (file_symbols if re.search(r"调用|call graph", prompt or "", re.I) else file_symbols[:8]):
                     symbol_node = self._symbol_node_id("Sym", source_file, symbol)
                     symbol_label = safe_label(f"{symbol.kind}: {symbol.name}")
                     if not append(f'    {file_node} --> {symbol_node}["{symbol_label}"]', edge=True):
                         break
-                    related_chunk = self._find_chunk_for_symbol(symbol, file_chunks)
-                    info = self._source_info(
-                        source_file,
-                        start_line=symbol.start_line or 1,
-                        end_line=symbol.end_line or symbol.start_line or 1,
-                        code=related_chunk.content if related_chunk else symbol.signature or "",
-                        symbol=symbol,
-                    )
+                    info = self._symbol_source_info(source_file, symbol, file_chunks)
                     self._put_mapping(mapping, symbol_node, info)
                     self._put_mapping(mapping, symbol_label, info)
             else:
                 for chunk in file_chunks[:5]:
                     chunk_node = self._stable_node_id(
-                        "Chunk", source_file.relative_path, chunk.symbol_name or f"{chunk.start_line}-{chunk.end_line}"
+                        "Chunk", source_file.relative_path, f"{chunk.symbol_name or ''}@{chunk.start_line}:{chunk.end_line}"
                     )
                     chunk_label = f"代码块：{safe_label(chunk.symbol_name or chunk.chunk_type or '代码块')}"
                     if not append(f'    {file_node} --> {chunk_node}["{chunk_label}"]', edge=True):
                         break
-                    info = self._source_info(
-                        source_file, start_line=chunk.start_line, end_line=chunk.end_line, code=chunk.content
+                    info = (
+                        self._source_info(source_file, start_line=chunk.start_line, end_line=chunk.end_line, code=chunk.content)
+                        if self._chunk_lines(chunk) else self._unresolved_source_info("索引片段行数与边界不一致")
                     )
                     self._put_mapping(mapping, chunk_node, info)
                     self._put_mapping(mapping, chunk_label, info)
@@ -824,6 +985,9 @@ class AgentOrchestrator:
         mapping: dict = {}
 
         lines.append("    participant U as 用户")
+        user_info = self._unresolved_source_info("用户角色参与者不对应单个源码位置")
+        self._put_mapping(mapping, "U", user_info)
+        self._put_mapping(mapping, "用户", user_info)
 
         usable_files = source_files[:6]
         chunks_by_file = self._group_chunks_by_file(chunks)
@@ -833,12 +997,7 @@ class AgentOrchestrator:
             display_name = safe_label(source_file.relative_path, 24)
             lines.append(f"    participant {alias} as {display_name}")
 
-            file_source_info = self._source_info(
-                source_file,
-                code=self._merge_file_chunks(chunks_by_file.get(source_file.id, [])),
-                start_line=1,
-                end_line=source_file.line_count or 1,
-            )
+            file_source_info = self._file_source_info(source_file, chunks_by_file.get(source_file.id, []))
             self._put_mapping(mapping, alias, file_source_info)
             self._put_mapping(mapping, display_name, file_source_info)
 
@@ -868,25 +1027,22 @@ class AgentOrchestrator:
             '    state "源码已解析" as Parsed',
         ]
 
+        parsed_info = self._unresolved_source_info("解析状态节点不对应单个源码位置")
         mapping: dict = {
-            "Parsed": self._unresolved_source_info("解析状态节点不对应单个源码位置")
+            "Parsed": parsed_info,
+            "源码已解析": parsed_info,
         }
 
         chunks_by_file = self._group_chunks_by_file(chunks)
 
-        for index, source_file in enumerate(source_files[:8], start=1):
+        for source_file in source_files[:8]:
             state_node = self._stable_node_id("File", source_file.relative_path)
             label = safe_label(source_file.relative_path, 24)
 
             lines.append(f'    state "{label}" as {state_node}')
             lines.append(f"    Parsed --> {state_node}")
 
-            source_info = self._source_info(
-                source_file,
-                code=self._merge_file_chunks(chunks_by_file.get(source_file.id, [])),
-                start_line=1,
-                end_line=source_file.line_count or 1,
-            )
+            source_info = self._file_source_info(source_file, chunks_by_file.get(source_file.id, []))
 
             self._put_mapping(mapping, state_node, source_info)
             self._put_mapping(mapping, label, source_info)
@@ -920,8 +1076,7 @@ class AgentOrchestrator:
             class_symbols = [s for s in file_symbols if s.kind == "class"]
             callable_symbols = [s for s in file_symbols if s.kind in ("function", "method")]
             file_chunks = chunks_by_file.get(source_file.id, [])
-            file_code = self._merge_file_chunks(file_chunks)
-            file_source_info = self._source_info(source_file, code=file_code, start_line=1, end_line=source_file.line_count or 1)
+            file_source_info = self._file_source_info(source_file, file_chunks)
 
             if not class_symbols:
                 module_name = source_file.relative_path.rsplit("/", 1)[-1].replace(".py", "")
@@ -932,19 +1087,16 @@ class AgentOrchestrator:
                 for symbol in callable_symbols[:8]:
                     method_name = safe_label(symbol.name, 30)
                     lines.append(f"        +{method_name}()")
-                    related_chunk = self._find_chunk_for_symbol(symbol, file_chunks)
-                    info = self._source_info(
-                        source_file, start_line=symbol.start_line or 1, end_line=symbol.end_line or symbol.start_line or 1,
-                        code=related_chunk.content if related_chunk else symbol.signature or file_code, symbol=symbol
-                    )
+                    info = self._symbol_source_info(source_file, symbol, file_chunks)
                     for key in (
                         self._symbol_node_id("Sym", source_file, symbol), symbol.qualified_name or "",
                         symbol.name, method_name, symbol.name.strip("_"), safe_label(symbol.name.strip("_"), 30),
-                        f"{module_id}+{symbol.name}", f"{module_name}+{symbol.name}",
+                        f"{module_id}+{method_name}", f"{module_name}+{symbol.name}",
                     ):
                         self._put_mapping(mapping, key, info)
                 lines.append("    }")
                 self._put_mapping(mapping, module_id, file_source_info)
+                self._put_mapping(mapping, module_label, file_source_info)
                 self._put_mapping(mapping, module_name, file_source_info)
                 self._put_mapping(mapping, source_file.relative_path, file_source_info)
                 continue
@@ -963,28 +1115,21 @@ class AgentOrchestrator:
                     and (s.qualified_name or "").rpartition(".")[0] == (class_symbol.qualified_name or class_symbol.name)
                     and (class_symbol.start_line or 0) <= (s.start_line or 0) <= (class_symbol.end_line or 10**9)
                 ]
-                related_chunk = self._find_chunk_for_symbol(class_symbol, chunks_by_file.get(source_file.id, []))
-                class_info = self._source_info(
-                    source_file, start_line=class_symbol.start_line or 1,
-                    end_line=class_symbol.end_line or class_symbol.start_line or 1,
-                    code=related_chunk.content if related_chunk else class_symbol.signature or file_code, symbol=class_symbol
-                )
+                class_info = self._symbol_source_info(source_file, class_symbol, file_chunks)
                 self._put_mapping(mapping, class_id, class_info)
+                self._put_mapping(mapping, class_label, class_info)
                 self._put_mapping(mapping, class_symbol.qualified_name or class_symbol.name, class_info)
                 self._put_mapping(mapping, class_symbol.name, class_info)
                 self._put_mapping(mapping, source_file.relative_path, file_source_info)
                 for method in related_methods[:8]:
-                    lines.append(f"        +{safe_label(method.name, 30)}()")
-                    method_chunk = self._find_chunk_for_symbol(method, chunks_by_file.get(source_file.id, []))
-                    info = self._source_info(
-                        source_file, start_line=method.start_line or 1, end_line=method.end_line or method.start_line or 1,
-                        code=method_chunk.content if method_chunk else method.signature or class_info["code"], symbol=method
-                    )
+                    method_name = safe_label(method.name, 30)
+                    lines.append(f"        +{method_name}()")
+                    info = self._symbol_source_info(source_file, method, file_chunks)
                     display = method.name.strip("_")
                     for key in (
                         self._symbol_node_id("Sym", source_file, method), method.qualified_name or "",
                         method.name, safe_label(method.name, 30), display, safe_label(display, 30),
-                        f"{class_id}+{method.name}", f"{class_symbol.name}+{method.name}",
+                        f"{class_id}+{method_name}", f"{class_symbol.name}+{method.name}",
                     ):
                         self._put_mapping(mapping, key, info)
                 lines.append("    }")
@@ -1013,44 +1158,49 @@ class AgentOrchestrator:
 
         return result
 
-    def _merge_file_chunks(self, chunks: list[CodeChunk]) -> str:
-        """合并同一文件的代码块，避免 class chunk 和 method chunk 重复显示。"""
-        valid_chunks = [chunk for chunk in chunks if chunk.content and chunk.content.strip()]
+    @staticmethod
+    def _chunk_lines(chunk: CodeChunk) -> list[str]:
+        lines = chunk.content.split("\n")
+        if chunk.chunk_type in {"module", "file"} and lines[-1] == "" and len(lines) == chunk.end_line - chunk.start_line + 2:
+            lines.pop()
+        return lines if chunk.start_line >= 1 and len(lines) == chunk.end_line - chunk.start_line + 1 else []
 
-        if not valid_chunks:
-            return ""
+    def _merge_file_chunks(self, chunks: list[CodeChunk]) -> tuple[str, list[list[int]]]:
+        """合并重叠片段，保留原始行和非连续行号。"""
+        indexed_lines: dict[int, str] = {}
+        for chunk in chunks:
+            for number, content in enumerate(self._chunk_lines(chunk), start=chunk.start_line):
+                if number in indexed_lines and indexed_lines[number] != content:
+                    return "", []
+                indexed_lines[number] = content
 
-        ordered = sorted(
-            valid_chunks,
-            key=lambda item: (
-                item.start_line or 1,
-                -(item.end_line or item.start_line or 1),
-                item.id or 0,
-            ),
-        )
-        kept: list[CodeChunk] = []
-        for chunk in ordered:
-            content = chunk.content.strip()
-            start = chunk.start_line or 1
-            end = chunk.end_line or start
-            duplicate = False
-            for prior in kept:
-                prior_content = (prior.content or "").strip()
-                prior_start = prior.start_line or 1
-                prior_end = prior.end_line or prior_start
-                same_position = start == prior_start and end == prior_end and content == prior_content
-                same_range_contains = (
-                    (prior_start <= start and end <= prior_end)
-                    or (start <= prior_start and prior_end <= end)
-                )
-                overlapping_same_body = content == prior_content
-                nested_body = content in prior_content or prior_content in content
-                if same_position or (same_range_contains and (overlapping_same_body or nested_body)):
-                    duplicate = True
-                    break
-            if not duplicate:
-                kept.append(chunk)
-        return "\n\n".join((chunk.content or "").strip() for chunk in kept)
+        ranges: list[list[int]] = []
+        numbers = sorted(indexed_lines)
+        for number in numbers:
+            if ranges and number == ranges[-1][1] + 1:
+                ranges[-1][1] = number
+            else:
+                ranges.append([number, number])
+        return "\n".join(indexed_lines[number] for number in numbers), ranges
+
+    def _file_source_info(self, source_file: SourceFile, chunks: list[CodeChunk]) -> dict:
+        code, ranges = self._merge_file_chunks(chunks)
+        if not ranges:
+            return self._unresolved_source_info("索引中没有可核对行号的文件片段")
+        info = self._source_info(source_file, code=code, start_line=ranges[0][0], end_line=ranges[-1][1])
+        if len(ranges) > 1:
+            info["line_ranges"] = ranges
+        return info
+
+    def _symbol_source_info(self, source_file: SourceFile, symbol: Symbol, chunks: list[CodeChunk]) -> dict:
+        chunk = self._find_chunk_for_symbol(symbol, [item for item in chunks if self._chunk_lines(item)])
+        if not chunk:
+            return self._unresolved_source_info("索引中没有覆盖符号行范围的片段")
+        start = symbol.start_line
+        end = symbol.end_line or start
+        lines = self._chunk_lines(chunk)
+        code = "\n".join(lines[start - chunk.start_line:end - chunk.start_line + 1])
+        return self._source_info(source_file, code=code, start_line=start, end_line=end, symbol=symbol)
 
     def _find_chunk_for_symbol(self, symbol: Symbol, chunks: list[CodeChunk]) -> CodeChunk | None:
         """优先按符号身份和精确边界定位，再取最小包含块。"""

@@ -1,15 +1,27 @@
 <script setup lang="ts">
+import { projectNotice } from '@/utils/workspaceNotice'
+import { exportCalls } from '@/utils/exportCalls'
 // ==============================================
 // 1. 引入依赖：Vue核心功能、路由、组件、状态管理、工具函数
 // ==============================================
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
+import { removeDiagramApi, submitDiagramAnalysisApi } from '@/api/diagram'
+import { TASK_QUERY_RETRY_DELAYS, trackTask } from '@/api/task'
 
 // 引入页面里的子组件
 import MermaidCanvas from '@/components/MermaidCanvas.vue'
 import FileTree from '@/components/FileTree.vue'
 import SourcePanel from '@/components/SourcePanel.vue'
 import ChatPanel from '@/components/ChatPanel.vue'
+import QuestionPanel from '@/components/QuestionPanel.vue'
+import { fetchFunctionsApi, scenarioFunction } from '@/api/workbench'
+import { functionQuery, locateFunction } from '@/utils/functionIdentity'
+import { historySession } from '@/utils/storage'
+import { requestData } from '@/api/http'
+import type { Evidence } from '@/api/qa'
+import type { DiagramNodeSource, IndexedFunction, TaskQueryStatus } from '@/types'
+import type { DiagramClickPayload } from '@/utils/diagramClick'
 import ProgressBar from '@/components/ProgressBar.vue'
 import ExportDialog from '@/components/ExportDialog.vue'
 
@@ -25,7 +37,8 @@ import { downloadSvgAsPdf, downloadSvgAsPng, downloadText } from '@/utils/downlo
 import { formatDateTime, getProjectStatusLabel } from '@/utils/format'
 
 // 引入TypeScript类型定义（规范变量格式）
-import type { ExportType, MermaidRenderEvent } from '@/types'
+import type { ExportType, GenerateDiagramPayload, MermaidRenderEvent } from '@/types'
+import type { FlowHighlightResult, FlowStep, HighlightStepTarget } from '@/utils/flowHighlight'
 
 // ==============================================
 // 2. 初始化路由 & 状态管理工具
@@ -44,11 +57,81 @@ const canvasRef = ref<InstanceType<typeof MermaidCanvas> | null>(null)
 const exportVisible = ref(false)
 const selectedPaths = ref<string[]>([])
 const infoMessage = ref('')
+const functionTaskNotice = ref('')
+const routeNotice = ref('')
+const defaultDiagramKey = ref<string | null>(null)
+const visibleNotice = computed(() => routeNotice.value || functionTaskNotice.value || infoMessage.value)
 const renderFailed = ref(false)
+const renderProblem = ref('')
 const renderRequestKey = ref(0)
 const generationOperation = ref(0)
 const renderCertificate = ref<MermaidRenderEvent | null>(null)
 const syncPending = ref(false)
+const pendingSubmission = ref<number | null>(null)
+const submissionPending = computed(() => pendingSubmission.value !== null)
+let pendingFunctionSubmission = false
+let latestProgressOperation = 0
+let visibleFunctionTaskId: number | null = null
+const functions = ref<IndexedFunction[]>([])
+const selectedFunctionId = ref<number | null>(null)
+const selectedFunction = computed(() => functions.value.find((item) => item.id === selectedFunctionId.value))
+const functionSelectionSequence = ref(0)
+const functionListError = ref('')
+let functionListRequest = 0
+let sourceSelection = 0
+const questionSource = ref<{ label: string; source: DiagramNodeSource } | null>(null)
+const submittedAnalyses = ref<Array<{
+  id: number; message: string; diagramId: number | null; diagramVersion?: number; queryStatus?: TaskQueryStatus
+}>>([])
+const analysisTrackers = new Map<number, ReturnType<typeof trackTask>>()
+const aiTool = ref<'diagram' | 'qa'>('diagram')
+const renderedFlowSteps = ref<FlowStep[]>([])
+const selectedStepIds = ref<string[]>([])
+const highlightSummary = ref('')
+
+const availableFlowSteps = computed(() => renderedFlowSteps.value.map((step) => {
+  const source = Object.prototype.hasOwnProperty.call(diagramStore.visibleSourceMap, step.id)
+    ? diagramStore.visibleSourceMap[step.id] : undefined
+  return {
+    ...step,
+    certain: Boolean(source && !source.unresolved && source.filePath),
+    structureFrom: source?.structureFrom,
+    callsFrom: source?.callsFrom,
+    location: source?.filePath ? source.filePath + ':' + source.startLine : '',
+  }
+}))
+const highlightedSteps = computed<HighlightStepTarget[]>(() =>
+  availableFlowSteps.value.filter((item) => selectedStepIds.value.includes(item.id)),
+)
+
+function handleFlowSteps(steps: FlowStep[], code: string, requestKey: number): void {
+  if (requestKey === renderRequestKey.value && code === diagramStore.editorContent) {
+    renderedFlowSteps.value = steps
+    selectedStepIds.value = selectedStepIds.value.filter((id) => steps.some((step) => step.id === id))
+  }
+}
+
+function toggleFlowStep(step: FlowStep): void {
+  selectedStepIds.value = selectedStepIds.value.includes(step.id)
+    ? selectedStepIds.value.filter((id) => id !== step.id)
+    : [...selectedStepIds.value, step.id]
+}
+
+function clearFlowHighlights(): void {
+  selectedStepIds.value = []
+  highlightSummary.value = ''
+  canvasRef.value?.clearHighlights?.()
+}
+
+function handleHighlightApplied(result: FlowHighlightResult): void {
+  const parts: string[] = []
+  if (result.matchedIds.length) parts.push('已高亮 ' + result.matchedIds.length + ' 个确定步骤')
+  if (result.ignoredUncertain.length) parts.push('未确认：' + result.ignoredUncertain.join('、'))
+  if (result.unmatched.length) parts.push('当前图中未找到：' + result.unmatched.join('、'))
+  highlightSummary.value = parts.join('；')
+}
+
+watch(() => diagramStore.selectedHistoryKey, clearFlowHighlights)
 
 // ==============================================
 // 4. 面板尺寸变量（拖拽时动态修改）
@@ -79,12 +162,184 @@ const dragType = ref<'left' | 'bottom' | 'right' | 'source' | 'ai' | 'chat' | 'p
 // 7. 计算属性：从路由自动获取项目ID
 // ==============================================
 const projectId = computed(() => String(route.params.projectId))
+const requestedDiagramId = computed(() => {
+  const id = Number(route.query?.diagramId)
+  return Number.isSafeInteger(id) && id > 0 ? id : null
+})
+const requestedDiagramVersion = computed(() => {
+  const version = Number(route.query?.version)
+  return Number.isSafeInteger(version) && version > 0 ? version : undefined
+})
+
+async function setDiagramRoute(diagramId: number | null, version?: number, addHistoryEntry = false): Promise<void> {
+  if (requestedDiagramId.value === diagramId && requestedDiagramVersion.value === version) return
+  const query: LocationQueryRaw = { ...route.query }
+  if (diagramId !== null) query.diagramId = String(diagramId)
+  else delete query.diagramId
+  if (version) query.version = String(version)
+  else delete query.version
+  if (addHistoryEntry) await router.push({ query })
+  else await router.replace({ query })
+}
+
 const currentProject = computed(() => projectStore.currentProject)
 let projectLoadSequence = 0
+
+function selectFunction(id: number | null): void {
+  if (id === selectedFunctionId.value) return
+  selectedFunctionId.value = id
+  functionSelectionSequence.value += 1
+  clearQuestionSource()
+  functionTaskNotice.value = ''
+  if (visibleFunctionTaskId !== null && taskStore.currentTask?.taskId === String(visibleFunctionTaskId)) {
+    taskStore.currentTask = null
+  }
+  visibleFunctionTaskId = null
+  if (pendingFunctionSubmission) {
+    pendingFunctionSubmission = false
+    pendingSubmission.value = null
+  }
+}
+
+function workspaceSelection() {
+  const origin = route.fullPath
+  const diagram = diagramStore.currentDiagram
+  const scope = selectedFunction.value ? scenarioFunction(selectedFunction.value) : null
+  const selected = questionSource.value
+  const evidence = selected && { label: selected.label, file: selected.source.filePath,
+    start: selected.source.startLine, end: selected.source.endLine, revision: selected.source.codeVersion }
+  const state = window.history.state
+  const session = historySession()
+  const pending = requestedDiagramId.value !== null && !routeMatchesDiagram.value
+  const old = state?.workspaceSelection
+  const sameEntry = pending && old?.origin === origin && old.position === state.position &&
+    old.session === session && old.owner === userStore.user?.id && old.project === projectId.value &&
+    String(old.diagram) === String(requestedDiagramId.value) && old.version === requestedDiagramVersion.value
+  return { origin, position: state?.position, session,
+    project: projectId.value, owner: userStore.user?.id, scope,
+    diagram: pending ? String(requestedDiagramId.value) : diagram?.id,
+    version: pending ? requestedDiagramVersion.value : diagram?.version, tool: aiTool.value,
+    evidence, object: pending ? (sameEntry ? old.object : null) : diagramStore.selectedObject }
+}
+
+function rememberWorkspaceSelection(selection?: ReturnType<typeof workspaceSelection>) {
+  const state = window.history.state
+  if (!state || state.current !== route.fullPath || !Number.isInteger(state.position) ||
+      currentProject.value?.id !== projectId.value) return
+  if (!selection && !belongsToWorkspace(state.workspaceSelection, state.position)) return
+  const context = selection ?? workspaceSelection()
+  if (context.session) window.history.replaceState({ ...state, workspaceSelection: JSON.parse(JSON.stringify(context)) }, '')
+}
+
+function chooseTool(tool: typeof aiTool.value) {
+  sourceSelection++
+  aiTool.value = tool
+  rememberWorkspaceSelection()
+}
+
+function chooseFunction(id: number | null) {
+  selectFunction(id)
+  rememberWorkspaceSelection()
+}
+
+async function openScenarios() {
+  const fn = selectedFunction.value
+  if (!fn?.hash || currentProject.value?.id !== projectId.value || currentProject.value.status !== 'ready') return
+  const scope = scenarioFunction(fn)
+  const diagram = diagramStore.currentDiagram
+  const origin = router.resolve({ path: route.path, query: { ...route.query,
+    ...(diagram ? { diagramId: diagram.id, version: String(diagram.version) } : {}) } }).fullPath
+  if (origin !== route.fullPath) {
+    await router.replace(origin)
+    if (route.fullPath !== origin || selectedFunction.value !== fn) return
+  }
+  const previous = workspaceSelection()
+  // Update this entry before leaving, including source selections made after the function changed.
+  rememberWorkspaceSelection(previous)
+  await router.push({ path: route.path + '/scenarios',
+    query: { ...functionQuery(scope, projectId.value), returnTo: origin },
+    state: { scenarioOrigin: JSON.parse(JSON.stringify(previous)) } })
+}
+
+function belongsToWorkspace(ctx: ReturnType<typeof workspaceSelection> | undefined, position: number) {
+  return ctx && ctx.session && ctx.session === historySession() && ctx.owner === userStore.user?.id &&
+    ctx.project === projectId.value && ctx.origin === route.fullPath && ctx.position === position
+}
+
+function returnContext() {
+  const state = { ...window.history.state }
+  const fallback = state.scenarioReturn
+  if (!state.workspaceSelection && !fallback) return
+  const current = state.current === route.fullPath
+    ? [state.workspaceSelection, fallback].find(ctx => belongsToWorkspace(ctx, state.position)) : undefined
+  if (fallback) {
+    delete state.scenarioReturn
+    // Older scenario entries only have the departure snapshot. Bind it to the workspace on first return.
+    if (current) state.workspaceSelection = current
+    window.history.replaceState(state, '')
+  }
+  return current
+}
+
+function resetFunctions(): void {
+  functionListRequest += 1
+  selectFunction(null)
+  functions.value = []
+  functionListError.value = ''
+}
+
+async function loadFunctions(target: string): Promise<void> {
+  const request = ++functionListRequest
+  const projectVisit = projectLoadSequence
+  const isCurrent = () => request === functionListRequest && projectVisit === projectLoadSequence && projectId.value === target
+  functionListError.value = ''
+  try {
+    const items = await fetchFunctionsApi(target)
+    if (!isCurrent()) return
+    const previous = selectedFunction.value
+    functions.value = items
+    if (previous && !items.some((item) => item.id === previous.id && item.sourceRevision === previous.sourceRevision)) {
+      selectFunction(null)
+    }
+  } catch (cause) {
+    if (!isCurrent()) return
+    selectFunction(null)
+    functions.value = []
+    functionListError.value = cause instanceof Error ? cause.message : '函数列表加载失败'
+  }
+}
+
+function clearQuestionSource(): void {
+  questionSource.value = null
+}
+
+function locateQuestionSource(evidence: Evidence, revision: string | null): void {
+  sourceSelection++
+  questionSource.value = {
+    label: evidence.symbol ? '问答依据 · ' + evidence.symbol : '问答依据',
+    source: {
+      filePath: evidence.file, startLine: evidence.start_line, endLine: evidence.end_line,
+      code: evidence.content, codeVersion: evidence.revision || revision,
+    },
+  }
+  sourcePanelVisible.value = true
+  rememberWorkspaceSelection()
+}
+
+function locateDiagramSource(payload: DiagramClickPayload): void {
+  sourceSelection++
+  clearQuestionSource()
+  diagramStore.selectObject(payload)
+  rememberWorkspaceSelection()
+}
+
+watch(() => diagramStore.selectedHistoryKey, clearQuestionSource)
+watch([aiTool, aiPanelVisible, projectId], clearQuestionSource, { flush: 'sync' })
 
 watch(
   () => diagramStore.editorContent,
   (code) => {
+    renderProblem.value = ''
     if (renderCertificate.value && renderCertificate.value.code !== code) {
       renderCertificate.value = null
       renderFailed.value = true
@@ -95,12 +350,15 @@ watch(
 function invalidateGenerationState(): void {
   generationOperation.value += 1
   renderRequestKey.value += 1
+  renderedFlowSteps.value = []
   renderCertificate.value = null
   renderFailed.value = true
 }
 
 function handleRenderPending(event: MermaidRenderEvent): void {
-  if (event.requestKey !== renderRequestKey.value) return
+  if (event.requestKey !== renderRequestKey.value || event.code !== diagramStore.editorContent) return
+  renderedFlowSteps.value = []
+  renderProblem.value = ''
   renderCertificate.value = null
   renderFailed.value = true
 }
@@ -110,30 +368,87 @@ function handleRenderSuccess(event: MermaidRenderEvent): void {
   renderCertificate.value = event
   renderFailed.value = false
   const metadata = diagramStore.generationMetadata
-  infoMessage.value = metadata?.generationMode === 'edited'
+  const renderedNotice = metadata?.generationMode === 'edited'
     ? '编辑后的图表；原始生成来源仅供参考。'
     : metadata?.generationMode === 'structural_fallback'
     ? `结构降级视图：${metadata.reason || '模型结果不可用'}`
     : metadata?.qualityStatus === 'unverified'
       ? '模型生成图已渲染，业务关系尚未验证。'
       : '图表已渲染'
+  const notice = metadata?.generationMode === 'business' && metadata.reason?.includes('容量省略调用')
+    ? [renderedNotice, metadata.reason].join(' ')
+    : renderedNotice
+  infoMessage.value = infoMessage.value === projectNotice('') ? projectNotice(notice) : notice
 }
 
 function handleRenderError(event: MermaidRenderEvent): void {
   if (event.requestKey !== renderRequestKey.value) return
   renderCertificate.value = null
   renderFailed.value = true
-  infoMessage.value = event.message || 'Mermaid 渲染失败'
+  renderProblem.value = event.message || 'Mermaid 渲染失败'
+  infoMessage.value = renderProblem.value
 }
+
+watch(
+  () => [renderCertificate.value, diagramStore.selectedHistoryKey] as const,
+  ([certificate]) => {
+    if (certificate?.status === 'success' && certificate.requestKey === renderRequestKey.value) {
+      void diagramStore.validateDraftMapping(certificate.code)
+    }
+  },
+)
 
 // ==============================================
 // 8. 页面初始化函数
 // ==============================================
+function stopTrackingAnalyses(): void {
+  routeNotice.value = ''
+  defaultDiagramKey.value = null
+  for (const tracker of analysisTrackers.values()) tracker.stop()
+  analysisTrackers.clear()
+  submittedAnalyses.value = []
+  visibleFunctionTaskId = null
+  functionTaskNotice.value = ''
+  pendingFunctionSubmission = false
+  pendingSubmission.value = null
+}
+
+async function loadWorkspaceDiagram(targetProjectId: string): Promise<void> {
+  const diagramId = requestedDiagramId.value
+  const version = requestedDiagramVersion.value
+  const visit = projectLoadSequence
+  const operation = generationOperation.value
+  const canApply = () => visit === projectLoadSequence && targetProjectId === projectId.value
+    && operation === generationOperation.value
+    && requestedDiagramId.value === diagramId && requestedDiagramVersion.value === version
+  await openRouteDiagram(targetProjectId, diagramId, version, canApply)
+}
+
+async function openRouteDiagram(
+  targetProjectId: string, diagramId: number | null, version: number | undefined, canApply: () => boolean,
+): Promise<boolean> {
+  const opened = await diagramStore.openDiagram(targetProjectId, diagramId, canApply, version, { manual: true })
+  if (!opened || !canApply()) return false
+  if (diagramId === null) {
+    defaultDiagramKey.value = diagramStore.selectedHistoryKey
+    if (!diagramStore.currentDiagram) routeNotice.value = '当前项目暂无图表'
+  }
+  renderRequestKey.value += 1
+  return true
+}
+
 async function bootstrap() {
+  stopTrackingAnalyses()
   const sequence = ++projectLoadSequence
   const targetProjectId = projectId.value
   invalidateGenerationState()
   diagramStore.resetForProject(targetProjectId)
+  resetFunctions()
+  const initialSelection = generationOperation.value
+  const initialFunction = functionSelectionSequence.value
+  const initialSource = sourceSelection
+  const context = returnContext()
+  void diagramStore.loadHistoryCatalog(targetProjectId)
   taskStore.disconnect()
   taskStore.currentTask = null
   taskStore.taskHistory = []
@@ -143,11 +458,58 @@ async function bootstrap() {
     if (sequence !== projectLoadSequence || projectId.value !== targetProjectId) return
     await projectStore.selectProject(targetProjectId)
     if (sequence !== projectLoadSequence) return
-    await diagramStore.fetchDiagram(targetProjectId)
-    if (sequence !== projectLoadSequence) return
     selectedPaths.value = collectLeafPaths(projectStore.fileTree)
+    const loadedFunctions = loadFunctions(targetProjectId)
+    if (initialSelection === generationOperation.value) await loadWorkspaceDiagram(targetProjectId)
+    if (sequence !== projectLoadSequence) return
+    if (context) {
+      await loadedFunctions
+      if (sequence !== projectLoadSequence || projectId.value !== targetProjectId) return
+      const unchanged = () => sequence === projectLoadSequence && projectId.value === context.project
+        && initialSelection === generationOperation.value && context.origin === route.fullPath
+        && context.session === historySession() && userStore.user?.id === context.owner
+        && diagramStore.currentDiagram?.id === context.diagram && diagramStore.currentDiagram?.version === context.version
+      if (unchanged()) {
+        const scope = context.scope
+        const match = scope && locateFunction(functions.value.map(scenarioFunction), scope)
+        const restoreFunction = initialFunction === functionSelectionSequence.value &&
+          (aiTool.value !== 'qa' || initialSource === sourceSelection)
+        if (restoreFunction && scope) {
+          if (match && match.hash === scope.hash) selectFunction(Number(match.id))
+          else functionListError.value = '原函数已变更或无法唯一定位，请重新选择。'
+        }
+        if (initialSource === sourceSelection) {
+          aiTool.value = context.tool
+          if (context.object) diagramStore.selectObject(context.object)
+        }
+        const locator = context.evidence
+        if (restoreFunction && initialSource === sourceSelection && locator?.revision && match &&
+            match.version === locator.revision && match.hash === scope.hash) {
+          const selection = functionSelectionSequence.value
+          try {
+            const result = await requestData<{ project_id: number; index_version: string; file_path: string;
+              start_line: number; end_line: number; code: string }>({ url: '/api/projects/' + targetProjectId + '/source',
+              method: 'get', params: { index_version: locator.revision, file_path: locator.file,
+                start_line: locator.start, end_line: locator.end } })
+            if (unchanged() && selection === functionSelectionSequence.value && initialSource === sourceSelection
+                && aiTool.value === context.tool && String(result.project_id) === targetProjectId
+                && result.index_version === locator.revision && result.file_path === locator.file
+                && result.start_line === locator.start && result.end_line === locator.end) {
+              questionSource.value = { label: locator.label, source: { filePath: result.file_path, startLine: result.start_line,
+                endLine: result.end_line, code: result.code, codeVersion: result.index_version } }
+            }
+          } catch {
+            if (unchanged() && selection === functionSelectionSequence.value && initialSource === sourceSelection)
+              routeNotice.value = '问答源码定位无法核验，请重新选择依据。'
+          }
+        }
+      }
+    }
+    if (sequence !== projectLoadSequence || projectId.value !== targetProjectId) return
     taskStore.connect(targetProjectId)
-    infoMessage.value = '项目加载完成'
+    if (initialSelection === generationOperation.value && !renderProblem.value) {
+      infoMessage.value = projectNotice(renderCertificate.value ? infoMessage.value : '')
+    }
   } catch (cause) {
     if (sequence === projectLoadSequence) {
       infoMessage.value = cause instanceof Error ? cause.message : '项目加载失败'
@@ -159,6 +521,7 @@ async function bootstrap() {
 // 8.1 项目切换处理
 // ==============================================
 async function handleProjectChange(newProjectId: string) {
+  stopTrackingAnalyses()
   const sequence = ++projectLoadSequence
   invalidateGenerationState()
   infoMessage.value = ''
@@ -166,13 +529,17 @@ async function handleProjectChange(newProjectId: string) {
   taskStore.currentTask = null
   taskStore.taskHistory = []
   diagramStore.resetForProject(newProjectId)
+  resetFunctions()
+  const initialSelection = generationOperation.value
+  void diagramStore.loadHistoryCatalog(newProjectId)
   selectedPaths.value = []
   try {
     await projectStore.selectProject(newProjectId)
     if (sequence !== projectLoadSequence) return
-    await diagramStore.fetchDiagram(newProjectId)
-    if (sequence !== projectLoadSequence) return
     selectedPaths.value = collectLeafPaths(projectStore.fileTree)
+    void loadFunctions(newProjectId)
+    if (initialSelection === generationOperation.value) await loadWorkspaceDiagram(newProjectId)
+    if (sequence !== projectLoadSequence) return
   } catch (cause) {
     if (sequence === projectLoadSequence) {
       infoMessage.value = cause instanceof Error ? cause.message : '项目切换失败'
@@ -185,30 +552,122 @@ async function handleProjectChange(newProjectId: string) {
 // ==============================================
 // 9. 生成图表
 // ==============================================
-async function handleGenerate(payload: { instruction: string; type: 'flowchart' | 'sequenceDiagram' | 'stateDiagram' | 'classDiagram' }) {
-  if (selectedPaths.value.length === 0) {
+async function handleGenerate(
+  { useCurrentFunction, ...payload }: Omit<GenerateDiagramPayload, 'selectedPaths'> & { useCurrentFunction?: boolean },
+): Promise<void> {
+  if (submissionPending.value) return
+  const scope = useCurrentFunction ? selectedFunction.value : undefined
+  if (useCurrentFunction && (!scope || currentProject.value?.status !== 'ready'
+    || (currentProject.value.indexVersion && currentProject.value.indexVersion !== scope.sourceRevision))) {
+    infoMessage.value = '请从当前索引重新选择函数'
+    return
+  }
+  if (!scope && selectedPaths.value.length === 0) {
     infoMessage.value = '请至少选择一个已解析文件'
     return
   }
   const targetProjectId = projectId.value
+  const viewSequence = projectLoadSequence
   const operation = ++generationOperation.value
-  renderCertificate.value = null
-  renderFailed.value = true
-  infoMessage.value = '正在生成图表…'
+  const selectionAtSubmit = functionSelectionSequence.value
+  const isActiveProject = () => viewSequence === projectLoadSequence && targetProjectId === projectId.value
+  const isCurrentScope = () => !scope || (selectionAtSubmit === functionSelectionSequence.value
+    && selectedFunction.value?.id === scope.id && selectedFunction.value.sourceRevision === scope.sourceRevision
+    && (!currentProject.value?.indexVersion || currentProject.value.indexVersion === scope.sourceRevision))
+  const canOpen = () => isActiveProject() && operation === generationOperation.value && isCurrentScope()
+    && (!scope || currentProject.value?.status === 'ready')
+  const showTask = () => isActiveProject() && operation === latestProgressOperation && isCurrentScope()
+  const submissionNotice = scope ? functionTaskNotice : infoMessage
+  latestProgressOperation = operation
+  pendingSubmission.value = operation
+  pendingFunctionSubmission = Boolean(scope)
+  functionTaskNotice.value = ''
+  submissionNotice.value = '正在提交图表任务…'
   try {
-    await diagramStore.generateDiagram(targetProjectId, { ...payload, selectedPaths: selectedPaths.value })
-    if (operation !== generationOperation.value || targetProjectId !== projectId.value) return
-    const taskId = diagramStore.currentDiagram?.analysisTaskId
-    if (taskId) await taskStore.loadTask(targetProjectId, taskId, 'diagram')
-    if (operation !== generationOperation.value || targetProjectId !== projectId.value) return
-    renderRequestKey.value += 1
-    infoMessage.value = '接口已返回，正在验证 Mermaid 渲染…'
+    const request: GenerateDiagramPayload = scope
+      ? { ...payload, selectedPaths: [scope.filePath], functionId: scope.id, sourceRevision: scope.sourceRevision }
+      : { ...payload, selectedPaths: [...selectedPaths.value] }
+    const taskId = await submitDiagramAnalysisApi(targetProjectId, request)
+    if (!isActiveProject()) return
+    const run = reactive({
+      id: taskId, message: '已提交，等待执行',
+      diagramId: null as number | null, diagramVersion: undefined as number | undefined,
+      queryStatus: undefined as TaskQueryStatus | undefined,
+    })
+    submittedAnalyses.value = [run, ...submittedAnalyses.value].slice(0, 4)
+    const showPending = showTask()
+    if (showPending) {
+      submissionNotice.value = ''
+      visibleFunctionTaskId = scope ? taskId : null
+    }
+    taskStore.record(targetProjectId, taskId, 'diagram', 'pending', 0, run.message, undefined, showPending)
+    const updateQueryStatus = (status: TaskQueryStatus) => {
+      run.queryStatus = status
+      taskStore.setQueryStatus(targetProjectId, taskId, status, showTask())
+    }
+    const tracker = trackTask(taskId, async (task) => {
+      if (!isActiveProject()) return
+      if (String(task.projectId) !== targetProjectId || task.taskType !== 'diagram') {
+        throw new Error('任务与提交的项目不一致')
+      }
+      run.queryStatus = undefined
+      run.message = task.message || (task.status === 'success' ? '图表生成完成'
+        : task.stage === 'timeout' ? '图表任务执行超时'
+        : task.status === 'failed' ? '图表生成失败' : '等待后台执行')
+      taskStore.record(
+        targetProjectId, taskId, 'diagram', task.status, task.progress, run.message, task.resultJson?.diagnostics, showTask(),
+      )
+      if (task.status === 'pending' || task.status === 'running') return
+      analysisTrackers.delete(taskId)
+      if (task.status === 'success') {
+        run.diagramId = task.diagramId
+        run.diagramVersion = task.resultJson?.diagram_version
+        if (run.diagramId === null) {
+          run.message = '任务已完成，结果未记录图表编号'
+        } else if (scope && (task.resultJson?.code_version !== scope.sourceRevision
+          || task.resultJson.analysis_scope?.function?.id !== scope.id
+          || task.resultJson.analysis_scope.function.path !== scope.filePath || !run.diagramVersion)) {
+          run.message = '任务结果与所选函数或源码版本不一致，请在任务中心核对'
+          run.diagramId = null
+        } else if (canOpen()) {
+          try {
+            const opened = await diagramStore.openDiagram(targetProjectId, run.diagramId, canOpen, run.diagramVersion)
+            if (!opened) void diagramStore.loadHistoryCatalog(targetProjectId)
+            if (opened && canOpen()) {
+              routeNotice.value = ''
+              renderRequestKey.value += 1
+              await setDiagramRoute(run.diagramId, run.diagramVersion)
+            }
+          } catch (error) {
+            if (canOpen()) run.message = error instanceof Error ? error.message : '任务已完成，图表读取失败'
+          }
+        } else {
+          void diagramStore.loadHistoryCatalog(targetProjectId)
+        }
+      }
+    }, (_error, recovering) => {
+      if (isActiveProject()) updateQueryStatus(recovering ? 'recovering' : 'interrupted')
+    }, TASK_QUERY_RETRY_DELAYS)
+    analysisTrackers.set(taskId, {
+      stop: tracker.stop,
+      retry() {
+        if (!isActiveProject() || run.queryStatus !== 'interrupted') return
+        updateQueryStatus('recovering')
+        tracker.retry()
+      },
+    })
   } catch (cause) {
-    if (operation === generationOperation.value && targetProjectId === projectId.value) {
-      const taskId = (cause as { taskId?: number } | null)?.taskId
-      if (taskId) await taskStore.loadTask(targetProjectId, taskId, 'diagram')
-      if (operation !== generationOperation.value || targetProjectId !== projectId.value) return
-      infoMessage.value = cause instanceof Error ? cause.message : '图表生成失败'
+    if (!isActiveProject()) return
+    const failedTaskId = (cause as { taskId?: number } | null)?.taskId
+    if (failedTaskId) {
+      if (scope && showTask()) visibleFunctionTaskId = failedTaskId
+      await taskStore.loadTask(targetProjectId, failedTaskId, 'diagram', showTask)
+    }
+    if (showTask()) submissionNotice.value = cause instanceof Error ? cause.message : '图表任务提交失败'
+  } finally {
+    if (isActiveProject() && pendingSubmission.value === operation) {
+      pendingSubmission.value = null
+      pendingFunctionSubmission = false
     }
   }
 }
@@ -219,22 +678,32 @@ async function handleGenerate(payload: { instruction: string; type: 'flowchart' 
 async function handleSave() {
   const certificate = renderCertificate.value
   const currentCode = diagramStore.editorContent
+  if (diagramStore.isViewingHistory || diagramStore.pendingHistoryKey || diagramStore.saving) return
   if (!diagramStore.currentDiagram || !currentCode.trim() || renderFailed.value || diagramStore.loading
     || !certificate || certificate.status !== 'success' || certificate.code !== currentCode
     || certificate.requestKey !== renderRequestKey.value) {
     infoMessage.value = '当前图表尚未成功渲染，无法保存。'
     return
   }
+  routeNotice.value = ''
   infoMessage.value = '正在保存…'
   const targetProjectId = projectId.value
-  const operation = ++generationOperation.value
+  const visit = projectLoadSequence
+  const baseKey = diagramStore.selectedHistoryKey
+  const isCurrentProject = () => visit === projectLoadSequence && targetProjectId === projectId.value
+  generationOperation.value += 1
   try {
-    await diagramStore.saveDiagram(targetProjectId)
-    if (operation !== generationOperation.value || targetProjectId !== projectId.value) return
+    const saved = await diagramStore.saveDiagram(targetProjectId)
+    if (!saved || !isCurrentProject() || diagramStore.selectedHistoryKey !== saved.id + ':v' + saved.version) return
+    const pinDefault = requestedDiagramId.value === null && defaultDiagramKey.value === baseKey
+    await setDiagramRoute(Number(saved.id), saved.version, pinDefault)
+    if (!isCurrentProject() || diagramStore.selectedHistoryKey !== saved.id + ':v' + saved.version) return
+    routeNotice.value = ''
     infoMessage.value = diagramStore.generationMetadata?.generationMode === 'edited'
       ? '编辑后的图表已保存。' : 'Mermaid 已保存。'
   } catch (cause) {
-    if (operation === generationOperation.value && targetProjectId === projectId.value) {
+    if (isCurrentProject() && diagramStore.selectedHistoryKey === baseKey) {
+      routeNotice.value = ''
       infoMessage.value = cause instanceof Error ? cause.message : '保存失败'
     }
   }
@@ -243,37 +712,242 @@ async function handleSave() {
 // ==============================================
 // 11. 导出功能
 // ==============================================
-async function handleExport(type: ExportType) {
+const routeMatchesDiagram = computed(() => {
+  const diagram = diagramStore.currentDiagram
+  const id = requestedDiagramId.value
+  const version = requestedDiagramVersion.value
+  return diagram?.projectId === projectId.value && (id === null
+    ? defaultDiagramKey.value === diagramStore.selectedHistoryKey
+    : diagram.id === String(id) && (version === undefined || diagram.version === version))
+})
+const exportTarget = computed(() => {
+  const diagram = diagramStore.currentDiagram
+  if (!diagram || !routeMatchesDiagram.value || diagramStore.pendingHistoryKey) return null
+  const draft = diagramStore.dirty && !diagramStore.isViewingHistory
+  const code = draft ? diagramStore.editorContent : diagram.mermaidCode
+  const sources = draft ? diagramStore.visibleSourceMap : diagram.sourceMap
+  const title = diagram.title.replace(/[\\/:*?"<>|]/g, '_') || 'diagram'
+  const suffix = draft ? '_from_v' + diagram.version + '_draft' : '_v' + diagram.version
+  return {
+    key: diagram.projectId + '/' + diagramStore.selectedHistoryKey,
+    title: diagram.title,
+    code,
+      proof: {
+        project: diagram.projectId, diagram: diagram.id, version: diagram.version,
+        revision: diagram.codeVersion ?? null, draft,
+        calls: exportCalls(code, sources, diagram.codeVersion),
+        locations: Object.entries(sources)
+          .filter(([key, item]) => diagram.codeVersion && !item.unresolved && item.nodeId === key
+            && item.filePath && item.codeVersion === diagram.codeVersion)
+          .map(([key, item]) => [key, item.filePath, item.startLine, item.endLine]),
+      },
+    draft,
+    label: '图 #' + diagram.id + (draft ? ' · 来源 v' : ' · v') + diagram.version,
+    baseName: title + '_id' + diagram.id + suffix,
+  }
+})
+const exportDialogKey = ref('')
+const dialogExportTarget = computed(() => {
+  const target = exportTarget.value
+  return exportVisible.value && target?.key === exportDialogKey.value ? target : null
+})
+const exportBusy = ref(false)
+const exportFeedback = ref('')
+
+const imageExportStatus = computed(() => {
+  if (!routeMatchesDiagram.value || diagramStore.pendingHistoryKey) return '正在读取所选图表版本…'
+  const target = dialogExportTarget.value
+  if (exportTarget.value && !target) return '图表已切换，请重新打开导出窗口'
+  if (!target?.code.trim()) return '当前没有可导出的图表'
+  if (renderProblem.value) return 'Mermaid 渲染失败，图片导出不可用'
+  const certificate = renderCertificate.value
+  if (diagramStore.loading || renderFailed.value || !certificate
+    || certificate.code !== target.code || certificate.requestKey !== renderRequestKey.value) {
+    return '正在等待当前图表渲染…'
+  }
+  return ''
+})
+
+function confirmDraftDiscard(): boolean {
+  return window.confirm('当前图表有未保存的修改。要放弃草稿并切换版本吗？')
+}
+
+function canLeaveWorkspace(): boolean {
+  if (diagramStore.saving) {
+    routeNotice.value = '请等待当前图表保存完成，再离开工作台'
+    return false
+  }
+  return !diagramStore.dirty || window.confirm('当前图表有未保存的修改。要放弃草稿并离开工作台吗？')
+}
+
+onBeforeRouteLeave((to) => {
+  const approved = (to?.path === '/login' && !userStore.isAuthenticated) || canLeaveWorkspace()
+  // A completed background request must not replace an approved navigation
+  // during the interval before Vue unmounts the workspace.
+  if (approved) generationOperation.value += 1
+  return approved
+})
+onBeforeRouteUpdate((to, from) => to.params.projectId === from.params.projectId || canLeaveWorkspace())
+
+function protectDocumentUnload(event: BeforeUnloadEvent): void {
+  event.preventDefault()
+  event.returnValue = true
+}
+
+watch(() => diagramStore.dirty || diagramStore.saving, (protect, _previous, onCleanup) => {
+  if (!protect) return
+  window.addEventListener('beforeunload', protectDocumentUnload)
+  onCleanup(() => window.removeEventListener('beforeunload', protectDocumentUnload))
+}, { immediate: true, flush: 'sync' })
+
+async function handleTaskDiagramLink(event: MouseEvent, diagramId: number, version?: number): Promise<void> {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  event.preventDefault()
+  if (diagramStore.saving) {
+    infoMessage.value = '请等待当前图表保存完成，再打开任务图表'
+    return
+  }
+  const sameVersion = diagramStore.selectedHistoryKey === diagramId + ':v' + version
+  const discardDraft = diagramStore.dirty && !sameVersion
+  if (discardDraft && !confirmDraftDiscard()) return
+
+  routeNotice.value = ''
+  const targetProjectId = projectId.value
+  const operation = ++generationOperation.value
+  const isCurrent = () => targetProjectId === projectId.value && operation === generationOperation.value
   try {
-    const title = diagramStore.currentDiagram?.title || 'diagram'
-    if (type === 'markdown') {
-      downloadText(`\`\`\`mermaid\n${diagramStore.editorContent}\n\`\`\``, `${title}.md`, 'text/markdown')
-      infoMessage.value = 'MARKDOWN 导出成功。'
+    const opened = await diagramStore.openDiagram(targetProjectId, diagramId, isCurrent, version, { manual: true, discardDraft })
+    if (!isCurrent()) return
+    if (!opened) {
+      infoMessage.value = '当前图表有新修改，请保存后再打开任务图表'
       return
     }
-
-    const svg = canvasRef.value?.getSvgElement()
-    const certificate = renderCertificate.value
-    if (renderFailed.value || !svg || !certificate || certificate.code !== diagramStore.editorContent || certificate.requestKey !== renderRequestKey.value) {
-      infoMessage.value = '当前图表未成功渲染，已禁用图片导出。'
-      return
-    }
-
-    if (type === 'svg') {
-      downloadText(new XMLSerializer().serializeToString(svg), `${title}.svg`, 'image/svg+xml')
-    } else if (type === 'png') {
-      await downloadSvgAsPng(svg, `${title}.png`)
-    } else {
-      await downloadSvgAsPdf(svg, `${title}.pdf`)
-    }
-    infoMessage.value = `${type.toUpperCase()} 导出成功。`
-  } catch (cause) {
-    infoMessage.value = cause instanceof Error ? cause.message : '导出失败'
-    diagramStore.error = infoMessage.value
+    if (!sameVersion) renderRequestKey.value += 1
+    await setDiagramRoute(diagramId, diagramStore.currentDiagram?.version, true)
+  } catch (error) {
+    if (isCurrent()) infoMessage.value = error instanceof Error ? error.message : '无法打开任务图表'
   }
 }
 
-// ==============================================
+const removing = ref(false)
+const removable = computed(() => diagramStore.historyList.filter((entry, index, all) =>
+  all.findIndex((other) => other.id === entry.id) === index))
+async function removeHistory(id: string): Promise<void> {
+  const project = projectId.value
+  const visit = projectLoadSequence
+  if (removing.value || diagramStore.dirty || diagramStore.saving || diagramStore.pendingHistoryKey) return
+  const version = Math.max(...diagramStore.historyList.filter((item) => item.id === id).map((item) => item.version))
+  if (!Number.isSafeInteger(version) || !window.confirm('删除图 #' + id + ' 及其全部保存版本？此操作无法撤销。')) return
+  removing.value = true
+  try {
+    const result = await removeDiagramApi(project, id, version)
+    if (visit !== projectLoadSequence || project !== projectId.value) return
+    if (!result.deleted || String(result.id) !== id) throw new Error('删除结果与目标图表不符')
+    submittedAnalyses.value = submittedAnalyses.value.filter((run) => String(run.diagramId) !== id)
+    diagramStore.historyList = diagramStore.historyList.filter((item) => item.id !== id)
+    diagramStore.latestHistoryKey = diagramStore.historyList[0]?.historyKey ?? ''
+    if (diagramStore.currentDiagram?.id === id) {
+      invalidateGenerationState()
+      clearFlowHighlights()
+      diagramStore.resetForProject(project)
+      await setDiagramRoute(null)
+      if (visit === projectLoadSequence && project === projectId.value) {
+        await diagramStore.fetchDiagram(project)
+        defaultDiagramKey.value = diagramStore.selectedHistoryKey
+      }
+    }
+    if (visit === projectLoadSequence && project === projectId.value) await diagramStore.loadHistoryCatalog(project)
+  } catch (err) {
+    if (visit === projectLoadSequence) routeNotice.value = err instanceof Error ? err.message : '删除失败，请刷新重试'
+  } finally {
+    removing.value = false
+  }
+}
+
+async function handleHistorySelect(event: Event): Promise<void> {
+  const select = event.target as HTMLSelectElement
+  const key = select.value
+  if (!key) return
+  const discardDraft = diagramStore.dirty && key !== diagramStore.selectedHistoryKey
+  if (discardDraft && !confirmDraftDiscard()) {
+    select.value = diagramStore.pendingHistoryKey || diagramStore.selectedHistoryKey
+    return
+  }
+  const operation = diagramStore.selectHistoryVersion(key, discardDraft)
+  if (diagramStore.pendingHistoryKey) {
+    generationOperation.value += 1
+    routeNotice.value = ''
+    infoMessage.value = '正在读取所选图表版本…'
+  }
+  const switched = await operation
+  select.value = diagramStore.pendingHistoryKey || diagramStore.selectedHistoryKey
+  if (!switched) {
+    if (!diagramStore.pendingHistoryKey && diagramStore.error) infoMessage.value = ''
+    return
+  }
+  clearFlowHighlights()
+  invalidateGenerationState()
+  const diagram = diagramStore.currentDiagram
+  if (diagram) {
+    await setDiagramRoute(Number(diagram.id), diagram.version)
+    const label = (diagramStore.isViewingHistory ? '历史版本（只读）' : '当前版本') + ' 图 #' + diagram.id + ' v' + diagram.version
+    infoMessage.value = (discardDraft && !diagramStore.dirty ? '已放弃未保存修改。' : '') + '已切换到' + label
+  }
+}
+
+function dismissNotice(): void {
+  if (routeNotice.value) routeNotice.value = ''
+  else if (functionTaskNotice.value) functionTaskNotice.value = ''
+  else infoMessage.value = ''
+}
+
+function openExport(): void {
+  const target = exportTarget.value
+  if (!target) return
+  exportDialogKey.value = target.key
+  exportFeedback.value = ''
+  exportVisible.value = true
+}
+
+async function handleExport(type: ExportType) {
+  const target = dialogExportTarget.value
+  if (!target?.code.trim() || exportBusy.value) return
+  const canDownload = () => dialogExportTarget.value?.key === target.key && dialogExportTarget.value.code === target.code
+  const extension = type === 'markdown' ? 'md' : type
+  const fileName = target.baseName + '.' + extension
+  exportBusy.value = true
+  exportFeedback.value = '正在导出 ' + fileName + '…'
+  try {
+    if (type === 'markdown') {
+      const proof = '\n## 版本与源码位置\n\n```json\n' + JSON.stringify(target.proof) + '\n```\n'
+      const note = target.draft ? '\n草稿仅列出已核验的调用，未确认的连线不作为源码证据。\n' : ''
+      downloadText('```mermaid\n' + target.code + '\n```\n' + note + proof, fileName, 'text/markdown')
+    } else {
+      const svg = canvasRef.value?.getSvgElement()
+      if (imageExportStatus.value || !svg) {
+        exportFeedback.value = imageExportStatus.value || '当前图表未生成可导出的画布'
+        return
+      }
+      if (type === 'svg') {
+        downloadText(new XMLSerializer().serializeToString(svg), fileName, 'image/svg+xml')
+      } else {
+        const downloaded = type === 'png'
+          ? await downloadSvgAsPng(svg, fileName, canDownload)
+          : await downloadSvgAsPdf(svg, fileName, canDownload)
+        if (!downloaded) {
+          exportFeedback.value = '导出目标已变化，请重新导出'
+          return
+        }
+      }
+    }
+    exportFeedback.value = fileName + ' 导出成功'
+  } catch (cause) {
+    exportFeedback.value = cause instanceof Error ? cause.message : '导出失败'
+  } finally {
+    exportBusy.value = false
+  }
+}
+
 // ==============================================
 // 13. 同步代码
 // ==============================================
@@ -303,6 +977,7 @@ async function handleSync() {
 // 14. 退出登录
 // ==============================================
 function logout() {
+  if (!canLeaveWorkspace()) return
   userStore.logout()
   router.push('/login')
 }
@@ -316,15 +991,30 @@ watch(
     if (task?.projectId === projectId.value && task.status === 'success' && task.type !== 'diagram') {
       const selectedBeforeSync = [...selectedPaths.value]
       const sequence = projectLoadSequence
+      const target = task.projectId
+      const isCurrentProject = () => sequence === projectLoadSequence && target === projectId.value
       await projectStore.fetchProjects()
-      if (sequence !== projectLoadSequence || task.projectId !== projectId.value) return
-      await projectStore.selectProject(projectId.value)
-      if (sequence !== projectLoadSequence || task.projectId !== projectId.value) return
+      if (!isCurrentProject()) return
+      await projectStore.selectProject(target)
+      if (!isCurrentProject()) return
+      void loadFunctions(target)
       const available = new Set(collectLeafPaths(projectStore.fileTree))
       selectedPaths.value = selectedBeforeSync.length
         ? selectedBeforeSync.filter((path) => available.has(path))
         : [...available]
-      await diagramStore.refreshDiagram(projectId.value)
+      const diagramId = requestedDiagramId.value
+      const version = requestedDiagramVersion.value
+      const operation = generationOperation.value
+      const canApply = () => isCurrentProject() && operation === generationOperation.value
+        && requestedDiagramId.value === diagramId && requestedDiagramVersion.value === version
+      await diagramStore.refreshDiagram(target, {
+        diagramId,
+        version,
+        canApply,
+      })
+      if (diagramId === null && canApply() && defaultDiagramKey.value !== null) {
+        defaultDiagramKey.value = diagramStore.selectedHistoryKey
+      }
     }
   },
 )
@@ -341,6 +1031,39 @@ watch(
     }
   },
 )
+
+// ==============================================
+watch([requestedDiagramId, requestedDiagramVersion], async ([diagramId, version]) => {
+  const targetProjectId = projectId.value
+  const sequence = projectLoadSequence
+  if (diagramStore.activeProjectId !== targetProjectId || currentProject.value?.id !== targetProjectId) return
+  defaultDiagramKey.value = null
+  if (diagramId !== null && routeMatchesDiagram.value) {
+    diagramStore.cancelOpenDiagram()
+    return
+  }
+
+  routeNotice.value = ''
+  const operation = ++generationOperation.value
+  const canApply = () => sequence === projectLoadSequence && targetProjectId === projectId.value
+    && requestedDiagramId.value === diagramId && requestedDiagramVersion.value === version
+    && operation === generationOperation.value
+  try {
+    if (await openRouteDiagram(targetProjectId, diagramId, version, canApply)) return
+    if (canApply()) routeNotice.value = diagramStore.saving
+      ? '请等待当前图表保存完成，再切换版本'
+      : diagramStore.dirty ? '请先保存当前编辑，再打开所选图表' : '图表状态已变化，请重新选择版本'
+  } catch (error) {
+    if (canApply()) routeNotice.value = error instanceof Error ? error.message : '无法打开任务图表'
+  }
+  if (!canApply()) return
+
+  diagramStore.cancelOpenDiagram()
+  const displayed = diagramStore.currentDiagram
+  const displayedId = Number(displayed?.id)
+  // The previous URL may itself have been awaiting a response.
+  await setDiagramRoute(Number.isSafeInteger(displayedId) && displayedId > 0 ? displayedId : null, displayed?.version)
+})
 
 // ==============================================
 // 16. 拖拽逻辑
@@ -454,6 +1177,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  stopTrackingAnalyses()
   projectLoadSequence += 1
   taskStore.disconnect()
   taskStore.currentTask = null
@@ -493,20 +1217,66 @@ onBeforeUnmount(() => {
 
         <button class="btn-secondary" @click="router.push('/projects')">项目列表</button>
         <button v-if="userStore.isAdmin" class="btn-secondary" @click="router.push('/admin')">管理员后台</button>
-            <button class="btn-secondary" :disabled="syncPending || diagramStore.loading" @click="handleSync">同步代码</button>
-        <button class="btn-primary" @click="exportVisible = true">导出</button>
+            <button class="btn-secondary" :disabled="syncPending || diagramStore.loading || diagramStore.saving" @click="handleSync">同步代码</button>
+        <select
+          v-if="diagramStore.historyList.length"
+          class="history-select" :disabled="removing"
+          aria-label="图表版本"
+          :value="diagramStore.pendingHistoryKey || diagramStore.selectedHistoryKey"
+          @change="handleHistorySelect"
+        >
+          <option v-if="!diagramStore.selectedHistoryKey && !diagramStore.pendingHistoryKey" disabled value="">选择图表版本</option>
+          <option v-for="item in diagramStore.historyList" :key="item.historyKey" :value="item.historyKey">
+            {{ item.historyKey === diagramStore.latestHistoryKey ? '最新' : '历史' }} · 图#{{ item.id }} v{{ item.version }} · {{ item.title }} · {{ item.savedAt ? formatDateTime(item.savedAt) : '保存时间未记录' }}
+          </option>
+        </select>
+        <details v-if="removable.length" class="manage-diagrams">
+          <summary>管理图表</summary>
+          <div class="page-card">
+            <p v-if="diagramStore.dirty">请先保存草稿。</p>
+            <button
+              v-for="entry in removable" :key="entry.id" class="btn-secondary"
+              :disabled="removing || diagramStore.dirty || diagramStore.saving || diagramStore.loading || !!diagramStore.pendingHistoryKey"
+              @click="removeHistory(entry.id)"
+            >删除图 #{{ entry.id }}</button>
+          </div>
+        </details>
+        <button class="btn-primary" :disabled="!exportTarget" @click="openExport">导出</button>
         <button class="btn-secondary" @click="logout">退出</button>
       </div>
     </header>
 
     <div class="workspace-notices">
+    <div v-for="run in submittedAnalyses" :key="run.id" class="page-card notice info analysis-task">
+        <span>任务 #{{ run.id }} · {{ run.message }}</span>
+        <span v-if="run.queryStatus === 'recovering'" role="status">查询中断，正在恢复…</span>
+        <template v-else-if="run.queryStatus === 'interrupted'">
+          <span role="status">任务状态查询中断</span>
+          <button type="button" class="btn-secondary" @click="analysisTrackers.get(run.id)?.retry()">重查任务状态</button>
+        </template>
+        <RouterLink :to="{ path: '/tasks', query: { taskId: run.id } }">任务中心</RouterLink>
+        <RouterLink
+          v-if="run.diagramId"
+          v-slot="{ href }"
+          :to="{ path: '/workspace/' + projectId, query: { diagramId: run.diagramId, ...(run.diagramVersion ? { version: run.diagramVersion } : {}) } }"
+          custom
+        >
+          <a :href="href" @click="handleTaskDiagramLink($event, run.diagramId, run.diagramVersion)">
+            打开图表 #{{ run.diagramId }}
+          </a>
+        </RouterLink>
+      </div>
+
+      <div v-if="diagramStore.isViewingHistory && diagramStore.currentDiagram" class="page-card notice info">
+        历史版本（只读） · 图 #{{ diagramStore.currentDiagram.id }} v{{ diagramStore.currentDiagram.version }}
+      </div>
       <div v-if="noticeVisible && (currentProject?.status === 'outdated' || diagramStore.currentDiagram?.outdated)" class="page-card notice warning">
         <button class="workspace-notices-btn" @click="noticeVisible = false">×</button>
         当前图表已过期，建议重新生成 Mermaid 结果。
       </div>
-      <div v-if="infoMessage" class="page-card notice info">
-        <button class ="workspace-notices-btn" @click="infoMessage = ''">×</button>
-        {{ infoMessage }}
+      <div v-if="visibleNotice" class="page-card notice info">
+        <button class ="workspace-notices-btn" @click="dismissNotice">×</button>
+        {{ visibleNotice }}
       </div>
       <div v-if="diagramStore.error" class="page-card notice error">
         <button class="workspace-notices-btn" @click="diagramStore.error = ''">×</button>
@@ -528,13 +1298,36 @@ onBeforeUnmount(() => {
 
       <!-- 中间画布 + 底部编辑器 -->
       <div class="center-column">
+        <div v-if="availableFlowSteps.length && !diagramStore.pendingHistoryKey" class="page-card highlight-bar">
+          <span class="highlight-title">步骤高亮</span>
+          <div class="step-list" aria-label="可选步骤">
+            <button
+              v-for="step in availableFlowSteps"
+              :key="step.id"
+              :data-step-id="step.id"
+              :aria-pressed="selectedStepIds.includes(step.id)"
+              class="btn-secondary step-chip"
+              :class="{ active: selectedStepIds.includes(step.id) && step.certain }"
+              @click="toggleFlowStep(step)"
+            >
+              {{ step.label }} <span class="muted">{{ step.certain ? step.location : '未确认' }}</span>
+            </button>
+          </div>
+          <button class="btn-secondary step-chip" :disabled="!selectedStepIds.length" @click="clearFlowHighlights">清除高亮</button>
+          <span v-if="highlightSummary" class="highlight-summary">{{ highlightSummary }}</span>
+        </div>
+
         <div class="canvas-area">
-  <MermaidCanvas
+          <MermaidCanvas
             ref="canvasRef"
             :code="diagramStore.editorContent"
-            :loading="diagramStore.loading"
+            :loading="diagramStore.loading || Boolean(diagramStore.pendingHistoryKey)"
             :render-request-key="renderRequestKey"
-            @node-click="diagramStore.selectNode"
+            :diagram-type="diagramStore.currentDiagram?.type"
+            :highlighted-steps="highlightedSteps"
+            @object-click="locateDiagramSource"
+            @highlight-applied="handleHighlightApplied"
+            @flow-steps="handleFlowSteps"
             @pending="handleRenderPending"
             @render-error="handleRenderError"
             @rendered="handleRenderSuccess"
@@ -552,10 +1345,12 @@ onBeforeUnmount(() => {
               <div class="toolbar">
                 <button class="panel-toggle" @click="bottomPanelVisible = false">×</button>
                 <button class="btn-secondary" @click="canvasRef?.rerender()">重绘</button>
-                <button class="btn-primary" :disabled="!diagramStore.currentDiagram || renderFailed || diagramStore.loading || !renderCertificate || renderCertificate.code !== diagramStore.editorContent" @click="handleSave">保存</button>
+                <button class="btn-primary" :disabled="!diagramStore.currentDiagram || diagramStore.isViewingHistory || Boolean(diagramStore.pendingHistoryKey) || renderFailed || diagramStore.loading || diagramStore.saving || !renderCertificate || renderCertificate.code !== diagramStore.editorContent" @click="handleSave">保存</button>
               </div>
             </div>
-            <textarea :value="diagramStore.editorContent" @input="diagramStore.setEditorContent(($event.target as HTMLTextAreaElement).value)" />
+            <textarea
+              :data-current-diagram="diagramStore.currentDiagram?.id" :data-revision="diagramStore.currentDiagram?.codeVersion"
+              :readonly="removing || diagramStore.isViewingHistory || Boolean(diagramStore.pendingHistoryKey)" :value="diagramStore.editorContent" @input="diagramStore.setEditorContent(($event.target as HTMLTextAreaElement).value)" />
           </section>
         </div>
       </div>
@@ -568,21 +1363,59 @@ onBeforeUnmount(() => {
               <span class="panel-title">源码</span>
               <button class="panel-toggle" @click="sourcePanelVisible = false">×</button>
             </div>
-            <SourcePanel :selected-label="diagramStore.selectedNode" :source="diagramStore.selectedSource" />
+            <SourcePanel
+              :selected-label="questionSource?.label ?? diagramStore.selectedNode"
+              :source="questionSource?.source ?? diagramStore.selectedSource"
+              :edited="!questionSource && (diagramStore.dirty || diagramStore.generationMetadata?.generationMode === 'edited')"
+            />
             <div v-if="aiPanelVisible" class="resizer resizer-left" :class="{ active: dragType === 'source' }" @mousedown="startDrag('source', $event)" ></div>
           </div>
 
-          <div v-if="aiPanelVisible" class="ai-panel-wrapper" :style="{ width: aiPanelWidth + 'px' }" >
+          <div v-if="aiPanelVisible" class="ai-panel-wrapper" :style="{ width: (aiTool === 'qa' ? Math.max(300, aiPanelWidth) : aiPanelWidth) + 'px' }" >
             <div class="panel-header">
-              <span class="panel-title">AI指令</span>
+              <nav class="ai-tools" aria-label="工作台工具">
+                <button
+                  type="button" class="btn-secondary" :aria-pressed="aiTool === 'diagram'"
+                  @click="chooseTool('diagram')"
+                >图表</button>
+                <button
+                  type="button" class="btn-secondary" aria-label="源码问答" :aria-pressed="aiTool === 'qa'"
+                  @click="chooseTool('qa')"
+                >源码问答</button>
+              </nav>
               <button class="panel-toggle" @click="aiPanelVisible = false">×</button>
             </div>
+            <div class="function-picker">
+              <label for="indexed-function">索引函数</label>
+              <select
+                id="indexed-function" aria-label="索引函数" :value="selectedFunctionId ?? ''"
+                :disabled="currentProject?.status !== 'ready'"
+                @change="chooseFunction(Number(($event.target as HTMLSelectElement).value) || null)"
+              >
+                <option value="">项目范围</option>
+                <option v-for="item in functions" :key="item.id" :value="item.id">
+                  {{ item.name }} · {{ item.filePath }}:{{ item.startLine }}–{{ item.endLine }}
+                </option>
+              </select>
+             <button class="btn-secondary" :disabled="!selectedFunction?.hash || currentProject?.status !== 'ready'" @click="openScenarios">测试场景</button>
+              <p v-if="functionListError" role="status">{{ functionListError }}</p>
+            </div>
+            <QuestionPanel
+              v-if="aiTool === 'qa'" :key="projectId" :project-id="projectId"
+              :ready="currentProject?.id === projectId && currentProject.status === 'ready'"
+              :focused-function="selectedFunction" :scope-sequence="functionSelectionSequence"
+              @locate="locateQuestionSource" @clear-source="clearQuestionSource"
+            />
             <!-- ChatPanel 区域 -->
-            <div class="chat-panel-wrapper" :style="{ height: `${chatPanelHeight}px` }">
-              <ChatPanel :pending="diagramStore.loading" :selected-count="selectedPaths.length" @generate="handleGenerate" />
+            <div v-show="aiTool === 'diagram'" class="chat-panel-wrapper" :style="{ height: `${chatPanelHeight}px` }">
+              <ChatPanel
+                :pending="submissionPending" :selected-count="selectedPaths.length"
+                :current-function="currentProject?.status === 'ready' ? selectedFunction?.name : undefined"
+                @generate="handleGenerate"
+              />
             </div>
             <!-- ProgressBar 区域 -->
-            <div class="progress-panel-wrapper" :style="{ height: `${progressPanelHeight}px` }">
+            <div v-show="aiTool === 'diagram'" class="progress-panel-wrapper" :style="{ height: `${progressPanelHeight}px` }">
               <ProgressBar :task="taskStore.currentTask" :history="taskStore.taskHistory" :socket-status="taskStore.socketStatus" />
             </div>
             <div class="resizer resizer-left"  :class="{ active: dragType === 'ai' }" @mousedown="startDrag('ai', $event)"></div>
@@ -594,13 +1427,22 @@ onBeforeUnmount(() => {
     <!-- 导出弹窗 -->
     <ExportDialog
       :visible="exportVisible"
-      :image-export-disabled="renderFailed || !diagramStore.editorContent.trim()"
+      :image-export-status="imageExportStatus"
+      :target-title="dialogExportTarget?.title"
+      :target-version-label="dialogExportTarget?.label"
+      :is-history-version="diagramStore.isViewingHistory"
+      :draft="dialogExportTarget?.draft"
+      :disabled="!dialogExportTarget?.code.trim() || exportBusy"
+      :feedback="exportFeedback"
       @close="exportVisible = false"
       @export="handleExport"
     />
   </main>
 </template>
 <style scoped>
+.manage-diagrams { position: relative; cursor: pointer; }
+.manage-diagrams > div { position: absolute; right: 0; top: 100%; z-index: 30; display: grid; gap: 6px; padding: 10px; max-height: 45vh; overflow: auto; white-space: nowrap; }
+
 /* 整个工作区最外层页面容器
  * Grid 布局：垂直方向分为三行
  */
@@ -780,6 +1622,19 @@ onBeforeUnmount(() => {
 }
 
 /* AI面板头部样式 */
+.function-picker {
+  display: grid;
+  gap: 4px;
+  padding: 6px;
+}
+.function-picker select {
+  width: 100%;
+  min-width: 0;
+}
+.function-picker p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .ai-panel-wrapper .panel-header {
   flex-shrink: 0; /* 不允许压缩高度 */
 }
@@ -1019,5 +1874,52 @@ onBeforeUnmount(() => {
     flex-direction: column; /* 头部改为垂直排列 */
     align-items: stretch; /* 宽度拉伸铺满 */
   }
+}
+.highlight-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  margin-bottom: 4px;
+  font-size: 11px;
+}
+
+.step-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 84px;
+  overflow-y: auto;
+  width: 100%;
+}
+
+.highlight-title {
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.step-chip {
+  padding: 2px 6px;
+  font-size: 11px;
+}
+
+.step-chip.active {
+  background: #fff3cd;
+  border-color: #d97706;
+  color: #92400e;
+  font-weight: 600;
+}
+
+.highlight-summary {
+  color: #b45309;
+  font-size: 11px;
+  margin-left: 4px;
+}
+.history-select {
+  max-width: 160px;
+  height: 26px;
+  font-size: 11px;
+  padding: 0 4px;
 }
 </style>

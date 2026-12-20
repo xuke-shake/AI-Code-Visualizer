@@ -1,142 +1,95 @@
-# AI-Code-Visualizer
+# AI Code Visualizer
 
-AI-Code-Visualizer 用于读取代码仓库、建立源码索引，并生成和编辑 Mermaid 图表。项目采用 Vue 3 + TypeScript 前端、FastAPI + SQLAlchemy 后端，默认使用 SQLite，支持在本地启动和演示。
+上传 Python 项目，查看文件树、函数索引和调用图，点击节点回到源码。可以提问、编辑 Mermaid、切换图表版本、确认测试场景并导出结果。以下步骤适用于 Windows 本地演示。
 
-## 项目内容
+## 目录和环境
 
-| 目录 | 内容 |
-| --- | --- |
-| `backend/` | 接口、鉴权、项目管理、上传、源码解析、图表生成、数据库迁移和后端测试 |
-| `frontend/` | 登录、项目列表、工作区、图表画布、源码查看、导出和前端测试 |
-| `examples/semester-acceptance/` | 可用于上传、解析和生成结构图的 Python 示例 |
-| `docs/` | 本次整理的检查结果及 GitHub 上传说明 |
+- backend 包含 FastAPI 服务、app 下的解析与分析模块、migrations 数据库迁移、tests 和依赖清单。
+- frontend 包含 Vue 3、TypeScript、Vite、静态资源及锁文件。浏览器直接访问前端。
+- examples 包含可上传样例、调用关系和问答测试数据。scenario-evaluation 下的业务示例供服务使用，results 中的 JSON 和 docs 中的三份 JSON 是自动化测试输入。请保持各目录的相对位置。
 
-## 当前功能与边界
+在 Windows 安装带 py 启动器的 Python 3.11（验证版本 3.11.9）和 Node.js 24（验证版本 24.13.0，含 npm），重新打开 PowerShell。首次安装要能访问 Python 和 npm 软件源或使用完整缓存。ZIP 演示不需要 Git、Docker、Redis 或外部模型。使用本地可写短路径，先完整解压。下文每个窗口都从含本文件的项目根目录开始。
 
-- 注册、登录和项目管理；支持 ZIP 上传，以及不含凭据的公开 GitHub HTTPS 仓库导入。
-- Python 文件扫描、函数/类/方法提取、依赖分析、代码分块、全量解析和增量同步。
-- 流程图、类图、时序图和状态图的生成、Mermaid 编辑、保存，以及 Markdown、SVG、PNG、PDF 导出。
-- 可接入 OpenAI 兼容接口的大模型；未启用模型或调用失败时，提供明确提示及规则生成的降级结果。
-- 查询任务状态和错误原因；后台提供已有指标、用户、任务及审计信息。
+## 1. 安装依赖
 
-Python 是当前主要语义解析语言。其他扩展名被接纳或展示，不表示已有完整语言解析器。模型生成图和规则图均需要使用者核对业务关系；任务成功不等于业务图准确。
-
-目前没有完整的通用聊天、实时推送、公开分享读取、历史版本管理或配额计费功能。源码点击定位以已有映射的流程图节点为主。Celery/Redis 相关文件保留为基础框架，当前本地主要流程通过现有服务直接执行。
-
-## 环境要求
-
-- Python 3.11 为项目目标环境。
-- Node.js 18 或更高版本，及 npm。
-- 使用 Git 仓库导入时，需安装 Git 并确保命令可用。
-
-以下启动命令以 Windows PowerShell 为例。首次安装依赖需要联网。
-
-## 启动后端
-
-在项目根目录打开 PowerShell：
-
-```powershell
-cd backend
+~~~powershell
 py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-Copy-Item .env.example .env
-python -m alembic upgrade head
-python -m alembic current
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
-```
+.\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
+Push-Location frontend
+npm.cmd ci
+Pop-Location
+~~~
 
-`Copy-Item` 用于第一次创建本地配置；已有 `.env` 时，保留自己的配置，不要覆盖真实密钥或数据库地址。
+请确认每条命令成功后再继续。无需激活虚拟环境。以下环境变量只在当前窗口有效，重新打开窗口后重新设置。
 
-启动后可访问：
+## 2. 初始化数据库并启动后端
 
-- 健康检查：`http://127.0.0.1:8000/health`
-- 由真实路由生成的接口文档：`http://127.0.0.1:8000/docs`
+~~~powershell
+$env:PYTHONUTF8="1"
+$env:LLM_ENABLED="off"
+$env:LLM_API_KEY=""
+$env:LLM_BASE_URL="http://127.0.0.1:1/v1"
+$env:DATABASE_URL="sqlite:///./dev.db"
+$env:STORAGE_DIR="./storage"
+$env:SECRET_KEY=[guid]::NewGuid().ToString("N")
+$env:CORS_ORIGINS="http://127.0.0.1:5173"
+Set-Location backend
+..\.venv\Scripts\python.exe -m alembic upgrade head
+..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+~~~
 
-## 启动前端
+保留此窗口。打开 http://127.0.0.1:8000/health 检查服务，接口文档在 http://127.0.0.1:8000/docs 。SQLite 和上传存储分别在 backend/dev.db 和 backend/storage。随机签名密钥会在重新执行以上命令时变化，届时重新登录。
 
-新开一个 PowerShell，在项目根目录执行：
+## 3. 启动前端
 
-```powershell
-cd frontend
-npm ci
-Copy-Item .env.example .env
-npm run dev
-```
+第二个 PowerShell 窗口执行以下命令。
 
-前端默认地址为 `http://localhost:5173`。示例配置使用真实后端：
+~~~powershell
+$env:VITE_ENABLE_MOCK="false"
+$env:VITE_API_BASE_URL="http://127.0.0.1:8000"
+$env:VITE_DEV_BACKEND_URL=$env:VITE_API_BASE_URL
+Set-Location frontend
+npm.cmd run dev -- --host 127.0.0.1 --port 5173 --strictPort
+~~~
 
-```env
-VITE_API_BASE_URL=http://127.0.0.1:8000
-VITE_DEV_BACKEND_URL=http://127.0.0.1:8000
-VITE_ENABLE_MOCK=false
-```
+访问 http://127.0.0.1:5173 ，注册本地测试账号并登录。结束演示时分别在两个窗口按 Ctrl+C。
 
-如果后端改用其他端口，上面两个地址也要同步修改。修改前端 `.env` 后重启 Vite。
+## 4. 跑通一个示例
 
-## 大模型配置
+直接上传 examples/semester-acceptance/qa_source.zip，或在第三个窗口从项目根目录生成订单和借阅两个 ZIP。重复执行请先更换输出文件名。
 
-本地不接入模型时，在 `backend/.env` 中设置：
+~~~powershell
+$projects="examples/new-feature-evaluation/projects"
+Compress-Archive -Path "$projects/order_service/*.py" -DestinationPath order.zip
+Compress-Archive -Path "$projects/library_service/*.py" -DestinationPath library.zip
+~~~
 
-```env
-LLM_ENABLED=off
-LLM_API_KEY=
-LLM_MAX_CONTEXT_CHARS=12000
-```
+1. 用 ZIP 新建项目并解析，在任务中心等待成功，查看文件树及函数列表。
+2. 进入工作台，选中项目文件，输入“按源码生成函数调用结构图”。点击函数节点核对代码和行号，下载 Markdown 查看逐次调用。再次生成或编辑保存后，在历史记录中切换版本。
+3. 在订单项目选择 payment_status，尝试询问“所选函数定义在哪里？”。打开测试场景，使用规则生成，核对预期，确认并导出。
+4. 本地模式支持解析、结构图、源码检索、规则场景和历史查看。开放式业务问答可能提示模型未启用，无法保证生成业务解释。仅在有授权时才按 backend/.env.example 设置 LLM_ENABLED=model、LLM_API_FORMAT、LLM_BASE_URL、LLM_MODEL 和 LLM_API_KEY，并重启后端。外部服务可能收费并接收源码片段。不要共享真实配置、密钥、数据库或上传目录。
 
-接入与 OpenAI 接口兼容的模型服务时，填写实际服务提供的信息：
+## 5. 自动化测试
 
-```env
-LLM_ENABLED=true
-LLM_API_KEY=填写自己的API密钥
-LLM_BASE_URL=填写服务地址
-LLM_MODEL=填写模型名称
-LLM_MAX_CONTEXT_CHARS=12000
-```
+在项目根目录的新窗口执行。后端用临时数据库，Windows 无符号链接权限时对应测试会跳过。完整套件需要较长时间。
 
-修改后重启后端。真实 `.env` 和密钥不提交到 GitHub；仓库只保留不含真实密钥的 `.env.example` 模板。
+~~~powershell
+$env:PYTHONUTF8="1"
+$env:LLM_ENABLED="off"
+$env:LLM_API_KEY=""
+Push-Location backend
+..\.venv\Scripts\python.exe -m pytest tests -q -rs
+Pop-Location
+Push-Location frontend
+npm.cmd run check
+npm.cmd run test -- --maxWorkers=2 --minWorkers=1
+npm.cmd run lint
+npm.cmd run build
+Pop-Location
+~~~
 
-## 数据库升级
+## 常见问题
 
-当前迁移终点为 `20261011_0003`。已有数据库升级前，应停止写入并备份数据库及 `storage`，随后在后端目录执行：
-
-```powershell
-python -m alembic upgrade head
-python -m alembic current
-```
-
-升级后的旧项目需要执行一次全量重新解析，重建当前源码索引。无变化同步不能替代旧索引格式升级。不要通过删除数据库、手改项目状态或索引版本跳过升级。
-
-新的迁移区分“模型用量已采集”和“未采集”，不把历史记录的零值视为真实用量。当前不根据这些字段进行计费。
-
-## 本地演示流程
-
-1. 注册并登录。
-2. 将 `examples/semester-acceptance/` 中的示例源码打成 ZIP，或选择自己的 Python 项目。
-3. 上传 ZIP 并创建项目；也可导入符合要求的公开 GitHub 仓库。
-4. 执行全量解析，查看任务是否成功及文件树是否生成。
-5. 选择文件、图表类型，在右侧输入生成要求并提交。
-6. 核对图表内容，按需编辑、保存及导出。
-
-生成接口返回失败时，查看任务编号和失败原因。遇到旧索引或源码变化的冲突，应确认当前上传来源、完成解析，再重新生成。
-
-## 检查命令
-
-后端在虚拟环境激活后执行：
-
-```powershell
-cd backend
-python -m pytest tests -q
-```
-
-前端执行：
-
-```powershell
-cd frontend
-npm test
-npm run check
-npm run lint
-npm run build
-```
-
-测试使用临时数据库和临时存储，不需要提交运行数据库。当前整理包的实际检查范围、结果和上传注意事项见 [检查与上传说明]。
+- 无法连接时先看后端健康检查。若端口占用，更换启动端口并同步调整前端两个地址、后端 CORS_ORIGINS 和浏览器访问地址，重启两个服务。
+- 缺表时确认在 backend 目录使用相同的 DATABASE_URL 运行迁移。不要用其他项目的旧库。
+- 找不到模块时检查 Python 是否来自本项目 .venv，前端在 frontend 内执行 npm.cmd ci。缺少样例或测试数据时请完整解压，保留 docs 和 examples。

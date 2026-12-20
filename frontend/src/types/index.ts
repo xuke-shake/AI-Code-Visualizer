@@ -65,6 +65,7 @@ export interface ProjectItem {
   id: string
   name: string
   fileCount: number
+  indexVersion?: string | null
   sourceType: ProjectSourceType
   repoUrl?: string
   status: ProjectStatus
@@ -95,7 +96,27 @@ export interface FileTreeNode {
   children?: FileTreeNode[]
 }
 
+export interface CallSite {
+  start_line: number
+  end_line: number
+  start_col: number
+  end_col: number
+  source: string
+  evidence: string
+  caller: string
+  status: string
+  version: string
+}
+
 export interface DiagramNodeSource {
+  callSites?: Record<string, CallSite[]>
+  objectLabel?: string | null
+  structureFrom?: string[]
+  callsFrom?: string[]
+  lineRanges?: [number, number][]
+  nodeId?: string | null
+  codeVersion?: string | null
+  objectType?: string | null
   fileId?: string | null
   symbolId?: string | null
   fileHash?: string | null
@@ -107,7 +128,17 @@ export interface DiagramNodeSource {
   reason?: string
 }
 
+export interface DiagramVersionSummary {
+  id: string
+  title: string
+  type: DiagramType
+  version: number
+  savedAt: string
+}
+
 export interface DiagramDetail {
+  versions?: DiagramVersionSummary[]
+  codeVersion?: string | null
   analysisTaskId?: number
   id: string
   projectId: string
@@ -122,13 +153,58 @@ export interface DiagramDetail {
   generationMetadata?: GenerationMetadata
 }
 
+export interface FunctionItem {
+  version?: string
+  accessor?: string
+  hash?: string
+  id: string
+  name: string       // 函数名
+  filePath: string   // 所在文件
+  startLine: number  // 起始行号
+}
+
+export interface IndexedFunction {
+  accessor?: string
+  hash?: string
+  id: number
+  name: string
+  filePath: string
+  startLine: number
+  endLine: number
+  sourceRevision: string
+}
+
 export interface GenerateDiagramPayload {
   instruction: string
   type: DiagramType
   selectedPaths: string[]
+  selectedFunction?: string
+  functionId?: number
+  sourceRevision?: string
 }
 
+export interface TaskResult {
+  diagram_version?: number
+  analysis_scope?: {
+    kind: 'project' | 'files' | 'function'
+    paths: string[]
+    function?: { id?: number; path: string; name: string; qualified_name: string; start_line?: number; end_line?: number }
+  }
+  code_version?: string | null
+  diagram_id?: number | null
+  diagnostics?: Array<{ relative_path: string; status: string; message: string }>
+  retained_old_index?: boolean
+  source_files?: number
+  python_files?: number
+  symbols?: number
+  chunks?: number
+  dependencies?: number
+}
+
+export type TaskQueryStatus = 'recovering' | 'interrupted'
+
 export interface TaskProgressEvent {
+  queryStatus?: TaskQueryStatus
   diagnostics?: Array<{ relative_path: string; status: string; message: string }>
   projectId: string
   taskId: string
@@ -137,6 +213,24 @@ export interface TaskProgressEvent {
   status: TaskStatus
   message: string
   updatedAt: string
+}
+
+export interface TaskItem {
+  id: number
+  projectId: number
+  taskType: string
+  status: string
+  stage: string
+  progress: number
+  message: string | null
+  resultJson: TaskResult | null
+  diagramId: number | null
+  timeoutPending?: boolean
+  canRetry: boolean
+  retryReason: string | null
+  retryOf: number | null
+  createdAt: string
+  finishedAt: string | null
 }
 
 export interface ExportResult {

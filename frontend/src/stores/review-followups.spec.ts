@@ -99,7 +99,7 @@ describe('review follow-ups', () => {
     expect(store.dirty).toBe(true)
   })
 
-  it('does not overwrite a new draft when refresh returns', async () => {
+  it('keeps a new draft bound to its original base version when refresh returns', async () => {
     const initial = { id: 'd1', projectId: '1', title: '图', type: 'flowchart' as const, mermaidCode: 'flowchart TD\nA-->B', version: 1, isOutdated: false, sourceMap: {} }
     const refreshed = { ...initial, mermaidCode: 'flowchart TD\nA-->C', version: 2 }
     const fetch = deferred<typeof refreshed>()
@@ -114,7 +114,8 @@ describe('review follow-ups', () => {
     await refreshing
 
     expect(store.editorContent).toBe('flowchart TD\nA-->D')
-    expect(store.currentDiagram?.mermaidCode).toBe('flowchart TD\nA-->C')
+    expect(store.currentDiagram?.mermaidCode).toBe(initial.mermaidCode)
+    expect(store.currentDiagram?.version).toBe(1)
     expect(store.dirty).toBe(true)
   })
 

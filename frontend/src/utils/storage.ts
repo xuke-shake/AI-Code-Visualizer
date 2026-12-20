@@ -2,6 +2,17 @@
 
 const TOKEN_KEY = 'ai-flow-token'
 const USER_KEY = 'ai-flow-user'
+const SESSION_KEY = 'ai-flow-visit'
+
+// This nonce scopes browser history to one login and contains no credentials.
+export function historySession(): string {
+  if (!getStoredToken()) return ''
+  const existing = localStorage.getItem(SESSION_KEY)
+  if (existing) return existing
+  const nonce = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
+  localStorage.setItem(SESSION_KEY, nonce)
+  return nonce
+}
 
 export function getStoredToken(): string {
   const token = localStorage.getItem(TOKEN_KEY)?.trim() ?? ''
@@ -14,10 +25,12 @@ export function setStoredToken(token: string): void {
     clearStoredToken()
     return
   }
+  localStorage.removeItem(SESSION_KEY)
   localStorage.setItem(TOKEN_KEY, normalized)
 }
 
 export function clearStoredToken(): void {
+  localStorage.removeItem(SESSION_KEY)
   localStorage.removeItem(TOKEN_KEY)
 }
 

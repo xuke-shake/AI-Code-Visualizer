@@ -1,0 +1,130 @@
+{
+  "description": "源码范围为同目录 qa_source.zip 内的 backend/app/**/*.py。通过问答接口提交题面，人工对照下列独立参考依据核对结论和引用。",
+  "supported_questions": [
+    {
+      "id": 1, "question": "用户登录时系统会检查什么？", "must_have_evidence": true,
+      "answer": "规范化邮箱并按小写查账号，先拦截历史 bcrypt 哈希下超过 72 字节的密码，再校验密码。仅 normal 账号通过，随后记录登录时间并签发令牌。",
+      "references": ["backend/app/services/auth_service.py:42-58 AuthService.login / AuthService._normalize_email"]
+    },
+    {
+      "id": 2, "question": "项目创建后什么时候会开始读取代码？", "must_have_evidence": true,
+      "answer": "Git 项目创建时会克隆并保存受控路径。ZIP 创建只绑定通过校验的上传。两类项目都通过项目的同步解析入口创建 parse 任务、读取并解析源码，创建响应没有解析任务 ID。",
+      "references": ["backend/app/api/projects.py:47-76 create_project", "backend/app/api/projects.py:116-159 parse_project", "backend/app/services/project_service.py:92-123 ProjectService.create_project"]
+    },
+    {
+      "id": 3, "question": "上传压缩包会怎样避免路径穿越？", "must_have_evidence": true,
+      "answer": "以 POSIX 形式规范化成员路径并拒绝空名、空字符、绝对路径、盘符路径和规范化后越出根目录的相对路径，同时拒绝符号链接。扫描通过 ZipFile 读取已检查成员内容。",
+      "references": ["backend/app/tools/zip_safety.py:22-70 _normalise_member_name / validate_zip_file", "backend/app/parsing/file_scanner.py:134-159 scan_zip_inventory"]
+    },
+    {
+      "id": 4, "question": "Git 同步如何判断源码版本有没有变化？", "must_have_evidence": true,
+      "answer": "用新旧路径集合和同路径的文件哈希判断新增、删除、修改。版本由排序后的路径和内容哈希清单再计算 SHA-256，Git 版本带 git:v3 前缀。",
+      "references": ["backend/app/services/index_service.py:35-47 new_index_revision", "backend/app/services/index_service.py:399-431 IndexService.sync_incremental"],
+      "required_context": [
+        {"file": "backend/app/services/index_service.py", "lines": [407, 415]},
+        {"file": "backend/app/services/index_service.py", "lines": [35, 47]}
+      ]
+    },
+    {
+      "id": 5, "question": "生成图表时如何知道引用的是当前代码？", "must_have_evidence": true,
+      "answer": "入口检查有效索引，捕获版本和 ZIP 上传 ID。生成服务从对应快照取证，保存前用项目 ready 状态、同一版本及上传 ID 做条件写入，变化时拒绝发布。",
+      "references": ["backend/app/api/analysis.py:46-72 create_analysis", "backend/app/services/diagram_service.py:123-205 DiagramService.create_analysis"],
+      "required_context": [
+        {"file": "backend/app/services/diagram_service.py", "lines": [131, 177]},
+        {"file": "backend/app/services/diagram_service.py", "lines": [185, 205]}
+      ]
+    },
+    {
+      "id": 6, "question": "创建项目失败会怎样处理已经克隆的目录？", "must_have_evidence": true,
+      "answer": "克隆成功后，若项目审计或提交失败，回滚数据库，并通过 GitService.remove_project_path 清理本次克隆的项目目录。克隆本身失败走保存 failed 状态的分支。",
+      "references": ["backend/app/api/projects.py:47-76 create_project"]
+    },
+    {
+      "id": 7, "question": "用户能否访问其他人的项目？", "must_have_evidence": true,
+      "answer": "普通用户只能访问 owner_id 为自身的项目，管理员可绕过所有者限制。项目不存在时报不存在。",
+      "references": ["backend/app/services/project_service.py:57-63 ProjectService.get_owned"]
+    },
+    {
+      "id": 8, "question": "大模型请求失败后图表任务状态如何保存？", "must_have_evidence": true,
+      "answer": "模型调用异常时编排器可生成带原因、降级质量标记的规则图。后续校验和发布成功时任务仍为 success。若整个分析失败，则回滚并把任务写为 failed、进度 100、保存原因和结束时间。",
+      "references": ["backend/app/agents/orchestrator.py:218-249 AgentOrchestrator.run_analysis 普通模型失败时沿用规则图", "backend/app/services/diagram_service.py:221-237 DiagramService.create_analysis 成功收尾", "backend/app/api/analysis.py:26-39,73-100 失败收尾"],
+      "required_context": [
+        {"file": "backend/app/agents/orchestrator.py", "lines": [218, 249]},
+        {"file": "backend/app/api/analysis.py", "lines": [26, 39]},
+        {"file": "backend/app/services/diagram_service.py", "lines": [221, 237]}
+      ]
+    },
+    {
+      "id": 9, "question": "代码块按什么边界拆分？", "must_have_evidence": true,
+      "answer": "按解析出的符号起止行切分，起止行均包含。非空文件额外有完整模块块，符号块保留限定名。",
+      "references": ["backend/app/parsing/chunker.py:9-66 chunk_and_save"]
+    },
+    {
+      "id": 10, "question": "SQLite 如何启用外键约束？", "must_have_evidence": true,
+      "answer": "SQLite 引擎的 connect 事件对每个 DBAPI 连接执行 PRAGMA foreign_keys=ON，随后关闭游标。",
+      "references": ["backend/app/core/database.py:13-19 _enable_sqlite_foreign_keys"],
+      "required_context": [{"file": "backend/app/core/database.py", "lines": [13, 19]}]
+    },
+    {
+      "id": 11, "question": "登录令牌的到期时间怎样计算？", "must_have_evidence": true,
+      "answer": "用当前 UTC 时间加上 access_token_expire_minutes，写入 JWT 的 exp 主张。配置默认 60 × 24 分钟。",
+      "references": ["backend/app/core/security.py:22-27 create_access_token", "backend/app/core/config.py:14-18 Settings"],
+      "required_context": [
+        {"file": "backend/app/core/security.py", "lines": [22, 27]},
+        {"file": "backend/app/core/config.py", "lines": [14, 18]}
+      ]
+    },
+    {
+      "id": 12, "question": "读取 Python 源文件时怎样判断文件编码？", "must_have_evidence": true,
+      "answer": "对 .py 的原始字节使用 tokenize.detect_encoding 识别编码，再按该编码解码。扫描把编码声明或文本解码错误记为文件级 failed 诊断。",
+      "references": ["backend/app/parsing/file_scanner.py:56-60 decode_source", "backend/app/parsing/file_scanner.py:160-167 scan_zip_inventory"],
+      "required_context": [
+        {"file": "backend/app/parsing/file_scanner.py", "lines": [56, 60]},
+        {"file": "backend/app/parsing/file_scanner.py", "lines": [160, 167]}
+      ],
+      "context_precedence": [{
+        "first": {"file": "backend/app/parsing/file_scanner.py", "lines": [56, 60]},
+        "later": {"file": "backend/app/agents/retrieval.py", "lines": [4, 39]}
+      }]
+    },
+    {
+      "id": 13, "question": "重新解析失败时，旧源码索引如何处理？", "must_have_evidence": true,
+      "answer": "重建在保存点中执行，有文件失败时回滚本次写入。先前存在的索引仍保留，失败任务标记 retained_old_index 并带诊断，失败后需重新解析才有可用的当前索引。",
+      "references": ["backend/app/services/index_service.py:87-148 IndexService._persist_failed", "backend/app/services/index_service.py:260-285 IndexService.parse_full", "backend/app/services/index_service.py:50-57 has_current_index"]
+    },
+    {
+      "id": 14, "question": "扫描源码时会跳过哪些目录？", "must_have_evidence": true,
+      "answer": "跳过目录成员以及路径中含 .git、node_modules、dist、build、__pycache__、.venv、venv 的条目。文件还必须符合扩展名白名单。",
+      "references": ["backend/app/tools/zip_safety.py:17-18 IGNORED_PARTS", "backend/app/parsing/file_scanner.py:11-18,134-151 scan_zip_inventory"]
+    },
+    {
+      "id": 15, "question": "后端的图表导出接口支持哪些格式？", "must_have_evidence": true,
+      "answer": "后端只生成 Markdown，包含标题和 Mermaid 代码，提供下载地址。SVG、PNG、PDF 由前端已渲染画布导出。",
+      "references": ["backend/app/api/diagrams.py:29-33 export_diagram", "backend/app/services/export_service.py:15-36 ExportService.export_diagram"]
+    }
+  ],
+  "insufficient_questions": [
+    {"id": 16, "question": "系统怎样计算退款金额？", "must_have_evidence": false, "answer": "缺少计算退款金额的业务实现，应明确提示证据不足。问答词表或例词不作为依据。"},
+    {"id": 17, "question": "支付接口是否支持分期付款？", "must_have_evidence": false, "answer": "缺少支付路由和分期处理代码，应明确提示证据不足。"},
+    {"id": 18, "question": "订单超时后是否自动补偿库存？", "must_have_evidence": false, "answer": "缺少订单超时和库存补偿逻辑，应明确提示证据不足。源码文件 inventory 和模型 timeout 不属于订单业务。"},
+    {"id": 19, "question": "生产数据库现在有多少条订单？", "must_have_evidence": false, "answer": "源码无法证明当前生产数据，应明确提示证据不足。"},
+    {"id": 20, "question": "下周系统会有多少用户注册？", "must_have_evidence": false, "answer": "注册流程不能证明未来注册人数，应明确提示证据不足。"}
+  ],
+  "diagnostic_questions": [
+    {
+      "id": "R12", "question": "扫描 Python 文件时，如果编码声明或解码出错会怎么记录？", "must_have_evidence": true,
+      "required_context": [{"file": "backend/app/parsing/file_scanner.py", "lines": [160, 167]}]
+    },
+    {
+      "id": "R1", "question": "登入之前，系统会验证哪些账户资料？", "must_have_evidence": true,
+      "required_context": [{"file": "backend/app/services/auth_service.py", "lines": [42, 54]}]
+    },
+    {
+      "id": "R13", "question": "重新解析过程里有文件报错了，之前建好的源码索引会被删掉吗？", "must_have_evidence": true,
+      "required_context": [
+        {"file": "backend/app/services/index_service.py", "lines": [260, 283]},
+        {"file": "backend/app/services/index_service.py", "lines": [97, 111]}
+      ]
+    }
+  ]
+}

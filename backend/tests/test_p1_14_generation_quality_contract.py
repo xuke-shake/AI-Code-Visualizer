@@ -71,7 +71,7 @@ def test_diagram_service_persists_generation_metadata(db_session, monkeypatch):
     user = User(email="p1-14-service@example.com", password_hash="unused", created_at=now)
     db_session.add(user)
     db_session.flush()
-    project = Project(owner_id=user.id, name="service", source_type="git", status="ready", last_index_version="git:v3:test")
+    project = Project(owner_id=user.id, name="service", source_type="git", status="ready", last_index_version="git:v3:" + "a" * 32)
     db_session.add(project)
     db_session.flush()
     task = AnalysisTask(project_id=project.id, user_id=user.id, task_type="diagram", status="pending")
@@ -99,8 +99,12 @@ def test_diagram_service_persists_generation_metadata(db_session, monkeypatch):
         AnalysisCreate(prompt="生成结构图", diagram_type="flowchart"),
     )
 
+    assert task.stage == "finished"
     assert task.result_json == {
+        "analysis_scope": {"kind": "project", "paths": []},
+        "code_version": None,
         "diagram_id": diagram.id,
+        "diagram_version": 1,
         "generation_mode": "structural_fallback",
         "reason": "测试：证据不足",
         "quality_status": "degraded",
@@ -155,7 +159,7 @@ def test_p1_15_mapping_has_stable_identity_and_real_evidence():
         chunk_type="function",
         start_line=2,
         end_line=4,
-        content="def run():\n    return 1",
+        content="def run():\n    result = 1\n    return result",
     )
 
     mermaid, mapping = orchestrator._build_flowchart(

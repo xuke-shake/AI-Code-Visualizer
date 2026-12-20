@@ -3,7 +3,13 @@ import type { ExportType } from '@/types'
 
 defineProps<{
   visible: boolean
-  imageExportDisabled?: boolean
+  imageExportStatus?: string
+  disabled?: boolean
+  draft?: boolean
+  feedback?: string
+  targetTitle?: string
+  targetVersionLabel?: string
+  isHistoryVersion?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -19,10 +25,18 @@ const exportTypes: ExportType[] = ['svg', 'png', 'pdf', 'markdown']
     <section class="page-card dialog-panel">
       <div class="dialog-header app-panel-title">
         <div>
-          <h3 class="section-title">导出与分享</h3>
+          <h3 class="section-title">导出图表</h3>
           <p class="muted">SVG / PNG / PDF / Markdown</p>
         </div>
         <button class="btn-secondary" @click="emit('close')">关闭</button>
+      </div>
+
+      <div v-if="targetVersionLabel" class="export-target-info">
+        <span class="badge">{{ targetVersionLabel }}</span>
+        <span v-if="draft" class="badge warning">未保存草稿</span>
+        <span v-else-if="isHistoryVersion" class="badge">历史版本</span>
+        <span v-else class="badge">已保存版本</span>
+        <p v-if="targetTitle" class="muted">图表：{{ targetTitle }}</p>
       </div>
 
       <div class="export-grid">
@@ -30,14 +44,15 @@ const exportTypes: ExportType[] = ['svg', 'png', 'pdf', 'markdown']
           v-for="type in exportTypes"
           :key="type"
           class="btn-secondary"
-          :disabled="type !== 'markdown' && imageExportDisabled"
+          :disabled="disabled || (type !== 'markdown' && Boolean(imageExportStatus))"
           @click="emit('export', type)"
         >
           {{ type.toUpperCase() }}
         </button>
       </div>
 
-      <p class="muted share-disabled">分享链接暂未提供读取页面，当前不支持公开分享。</p>
+      <p v-if="imageExportStatus" class="muted" role="status">{{ imageExportStatus }}</p>
+      <p v-if="feedback" class="muted" role="status">{{ feedback }}</p>
     </section>
   </div>
 </template>

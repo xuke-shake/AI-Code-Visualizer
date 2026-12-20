@@ -17,6 +17,7 @@ class Project(Base, TimestampMixin):
     status: Mapped[str] = mapped_column(String(32), default="created", nullable=False)
     file_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     last_index_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    active_parse_task_id: Mapped[int | None] = mapped_column(BigInt, nullable=True)
     config_json: Mapped[dict | None] = mapped_column(JSON, default=dict, nullable=True)
 
     owner = relationship("User", back_populates="projects")

@@ -2,6 +2,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import and_
 
 from app.models.code_chunk import CodeChunk
+from app.parsing.source_location import python_lines
 from app.parsing.tree_parser import SymbolInfo
 from app.tools.hash_utils import sha256_text
 
@@ -14,7 +15,7 @@ def chunk_and_save(
     symbols: list[SymbolInfo],
 ) -> list[int]:
     """按符号边界切分源码，写入code_chunks表，返回chunk ID列表。"""
-    lines = code.splitlines()
+    lines = python_lines(code)
     ids: list[int] = []
 
     entries = list(symbols)

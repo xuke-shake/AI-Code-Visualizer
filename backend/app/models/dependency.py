@@ -1,5 +1,5 @@
 from decimal import Decimal
-from sqlalchemy import BigInteger, ForeignKey, Numeric, String, Text, Index
+from sqlalchemy import BigInteger, ForeignKey, Index, JSON, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 from app.models.types import BigInt
@@ -18,3 +18,4 @@ class Dependency(Base):
     relation_type: Mapped[str] = mapped_column(String(64), nullable=False)
     confidence: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
     evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
+    call_sites: Mapped[list[dict] | None] = mapped_column(JSON(none_as_null=True), nullable=True)

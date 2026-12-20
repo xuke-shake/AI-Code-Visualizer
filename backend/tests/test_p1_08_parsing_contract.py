@@ -153,7 +153,9 @@ def test_module_chunk_preserves_tail_when_function_starts_at_first_line(db_sessi
 
     assert symbols[0].start_line == 1
     assert any(chunk.chunk_type == "module" and chunk.content == code.rstrip() for chunk in chunks)
-    assert AgentOrchestrator(Settings(llm_enabled="off"))._merge_file_chunks(chunks) == code.rstrip()
+    merged, ranges = AgentOrchestrator(Settings(llm_enabled="off"))._merge_file_chunks(chunks)
+    assert merged == code.rstrip()
+    assert ranges == [[1, len(code.splitlines())]]
 
 
 def test_decorated_route_module_evidence_reaches_local_provider(db_session, demo_zip, monkeypatch):
@@ -295,13 +297,8 @@ def test_api_upload_parse_analysis_reaches_local_provider_with_snapshot_evidence
             diagram = client.get(f"/api/diagrams/{diagram_id}", headers=auth_header)
             assert diagram.status_code == 200, diagram.text
             mapping = diagram.json()["data"]["node_mapping_json"] or {}
-            evidence = [
-                value for value in mapping.values()
-                if isinstance(value, dict) and value.get("file_path") == "demo.py"
-            ]
-            assert evidence
-            assert any(value.get("file_hash") and value.get("symbol_id") for value in evidence)
-            assert any(value.get("start_line") and value.get("end_line") for value in evidence)
+            assert mapping["A"]["unresolved"] and mapping["B"]["unresolved"]
+            assert all(item.get("file_path") is None for item in mapping.values())
     assert len(calls) == 4
     assert all(
         "demo.py" in prompt and "def main" in prompt and "from helpers import greet" in prompt

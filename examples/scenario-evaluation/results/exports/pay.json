@@ -1,0 +1,87 @@
+[
+  {
+    "title": "路径 1 · return 'ALREADY_PAID'",
+    "condition": "already_paid 成立",
+    "inputs": "{\"already_paid\": true, \"cancelled\": false}",
+    "expected": "",
+    "rule": "",
+    "start": 38,
+    "end": 39,
+    "status": "待确认",
+    "file": "business.py",
+    "function": "pay",
+    "version": "upload:5:v3:cd3c11f2915821f1f8137038cc585563",
+    "origin": "rules",
+    "behavior": "return 'ALREADY_PAID'",
+    "suggestion": "",
+    "steps": [
+      {
+        "line": 38,
+        "test": "already_paid",
+        "taken": true
+      }
+    ],
+    "evidence": "    if already_paid:\n        return \"ALREADY_PAID\"",
+    "defect": null
+  },
+  {
+    "title": "路径 2 · return 'CANCELLED'",
+    "condition": "already_paid 不成立 且 cancelled 成立",
+    "inputs": "{\"already_paid\": false, \"cancelled\": true}",
+    "expected": "",
+    "rule": "",
+    "start": 38,
+    "end": 41,
+    "status": "待确认",
+    "file": "business.py",
+    "function": "pay",
+    "version": "upload:5:v3:cd3c11f2915821f1f8137038cc585563",
+    "origin": "rules",
+    "behavior": "return 'CANCELLED'",
+    "suggestion": "",
+    "steps": [
+      {
+        "line": 38,
+        "test": "already_paid",
+        "taken": false
+      },
+      {
+        "line": 40,
+        "test": "cancelled",
+        "taken": true
+      }
+    ],
+    "evidence": "    if already_paid:\n        return \"ALREADY_PAID\"\n    if cancelled:\n        return \"CANCELLED\"",
+    "defect": null
+  },
+  {
+    "title": "路径 3 · return 'PAID'",
+    "condition": "already_paid 不成立 且 cancelled 不成立",
+    "inputs": "{\"already_paid\": false, \"cancelled\": false}",
+    "expected": "",
+    "rule": "",
+    "start": 38,
+    "end": 42,
+    "status": "待确认",
+    "file": "business.py",
+    "function": "pay",
+    "version": "upload:5:v3:cd3c11f2915821f1f8137038cc585563",
+    "origin": "rules",
+    "behavior": "return 'PAID'",
+    "suggestion": "",
+    "steps": [
+      {
+        "line": 38,
+        "test": "already_paid",
+        "taken": false
+      },
+      {
+        "line": 40,
+        "test": "cancelled",
+        "taken": false
+      }
+    ],
+    "evidence": "    if already_paid:\n        return \"ALREADY_PAID\"\n    if cancelled:\n        return \"CANCELLED\"\n    return \"PAID\"",
+    "defect": null
+  }
+]

@@ -56,25 +56,12 @@ class UploadService:
             import logging
             logging.getLogger(__name__).warning("上传补偿清理失败 path=%s", candidate, exc_info=True)
 
-    def bind_legacy_zip(self, project: Project, repository: Repository | None = None) -> Upload | None:
-        """将旧版本 repository.zip_object_key 安全迁移为 Upload 记录。
-
-        旧记录只允许引用 storage/uploads/<owner_id>/ 下的已有文件。迁移会
-        重新执行 ZIP 校验，并复制到服务端新生成的对象键；客户端不能通过
-        请求参数指定旧路径或新对象键。
-        """
-
-        repository = repository or project.repository
-        if repository is None:
-            return None
-        if repository.upload_id is not None:
-            return repository.upload
-        if not repository.zip_object_key:
-            return None
-
+    @staticmethod
+    def resolve_owned_zip(object_key: str, owner_id: int) -> Path:
+        """Resolve an existing file within the owner's private upload directory."""
         settings = get_settings()
         storage_root = settings.storage_path.resolve()
-        raw = Path(repository.zip_object_key)
+        raw = Path(object_key)
         candidate = raw if raw.is_absolute() else storage_root / raw
         try:
             resolved = candidate.resolve(strict=True)
@@ -86,7 +73,7 @@ class UploadService:
             not resolved.is_file()
             or len(relative.parts) < 3
             or relative.parts[0] != "uploads"
-            or relative.parts[1] != str(project.owner_id)
+            or relative.parts[1] != str(owner_id)
             or candidate.is_symlink()
         ):
             raise AppException("旧 ZIP 路径不在当前用户的受控上传目录内")
@@ -98,7 +85,12 @@ class UploadService:
             if current.is_symlink():
                 raise AppException("旧 ZIP 路径包含符号链接")
 
-        info = validate_zip_file(resolved)
+        return resolved
+
+    def prepare_legacy_zip(self, project: Project, repository: Repository) -> Upload:
+        """Copy and validate a private snapshot before opening the index write transaction."""
+        resolved = self.resolve_owned_zip(repository.zip_object_key, project.owner_id)
+        storage_root = get_settings().storage_path.resolve()
         upload_dir = storage_root / "uploads" / str(project.owner_id)
         upload_dir.mkdir(parents=True, exist_ok=True)
         object_key = f"uploads/{project.owner_id}/{uuid4().hex}.zip"
@@ -106,6 +98,8 @@ class UploadService:
         temp_target = upload_dir / f".legacy-{uuid4().hex}.tmp"
         try:
             shutil.copyfile(resolved, temp_target)
+            info = validate_zip_file(temp_target)
+            size_bytes = temp_target.stat().st_size
             os.replace(temp_target, target)
         except Exception:
             target.unlink(missing_ok=True)
@@ -113,15 +107,28 @@ class UploadService:
         finally:
             temp_target.unlink(missing_ok=True)
 
-        record = Upload(
+        return Upload(
             owner_id=project.owner_id,
             object_key=object_key,
             original_filename=resolved.name,
-            size_bytes=resolved.stat().st_size,
+            size_bytes=size_bytes,
             file_count=info["file_count"],
             accepted_source_files=info["accepted_source_files"],
             validation_status="validated",
         )
+
+    def bind_legacy_zip(self, project: Project, repository: Repository | None = None, *,
+                        prepared: Upload | None = None) -> Upload | None:
+        """Bind a validated legacy snapshot in the index transaction."""
+        repository = repository or project.repository
+        if repository is None:
+            return None
+        if repository.upload_id is not None:
+            return repository.upload
+        if not repository.zip_object_key:
+            return None
+        record = prepared if prepared is not None else self.prepare_legacy_zip(project, repository)
+        target = get_settings().storage_path / record.object_key
         try:
             self.db.add(record)
             self.db.flush()

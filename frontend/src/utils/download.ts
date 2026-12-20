@@ -34,7 +34,9 @@ function prepareSvg(svgElement: SVGElement): { svg: SVGElement; width: number; h
   return { svg, width, height }
 }
 
-export async function downloadSvgAsPng(svgElement: SVGElement, fileName: string): Promise<void> {
+export async function downloadSvgAsPng(
+  svgElement: SVGElement, fileName: string, canDownload = () => true,
+): Promise<boolean> {
   const serializer = new XMLSerializer()
   const prepared = prepareSvg(svgElement)
   const svgMarkup = serializer.serializeToString(prepared.svg)
@@ -49,33 +51,33 @@ export async function downloadSvgAsPng(svgElement: SVGElement, fileName: string)
       image.src = url
     })
 
-  const canvas = document.createElement('canvas')
-  canvas.width = prepared.width
-  canvas.height = prepared.height
-  const context = canvas.getContext('2d')
-
+    const canvas = document.createElement('canvas')
+    canvas.width = prepared.width
+    canvas.height = prepared.height
+    const context = canvas.getContext('2d')
     if (!context) throw new Error('浏览器不支持 Canvas 导出')
 
-  context.fillStyle = '#ffffff'
-  context.fillRect(0, 0, canvas.width, canvas.height)
-  context.drawImage(image, 0, 0)
+    context.fillStyle = '#ffffff'
+    context.fillRect(0, 0, canvas.width, canvas.height)
+    context.drawImage(image, 0, 0)
 
-    await new Promise<void>((resolve, reject) => {
-    canvas.toBlob((blob) => {
-      if (blob) {
-        downloadBlob(blob, fileName)
-        resolve()
-      } else {
-        reject(new Error('PNG 导出失败：浏览器未生成图片数据'))
-      }
-    }, 'image/png')
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((imageBlob) => {
+        if (imageBlob) resolve(imageBlob)
+        else reject(new Error('PNG 导出失败：浏览器未生成图片数据'))
+      }, 'image/png')
     })
+    if (!canDownload()) return false
+    downloadBlob(blob, fileName)
+    return true
   } finally {
     URL.revokeObjectURL(url)
   }
 }
 
-export async function downloadSvgAsPdf(svgElement: SVGElement, fileName: string): Promise<void> {
+export async function downloadSvgAsPdf(
+  svgElement: SVGElement, fileName: string, canDownload = () => true,
+): Promise<boolean> {
   const serializer = new XMLSerializer()
   const prepared = prepareSvg(svgElement)
   const svgMarkup = serializer.serializeToString(prepared.svg)
@@ -90,27 +92,28 @@ export async function downloadSvgAsPdf(svgElement: SVGElement, fileName: string)
       image.src = url
     })
 
-  const canvas = document.createElement('canvas')
-  canvas.width = prepared.width
-  canvas.height = prepared.height
-  const context = canvas.getContext('2d')
-
+    const canvas = document.createElement('canvas')
+    canvas.width = prepared.width
+    canvas.height = prepared.height
+    const context = canvas.getContext('2d')
     if (!context) throw new Error('浏览器不支持 Canvas 导出')
 
-  context.fillStyle = '#ffffff'
-  context.fillRect(0, 0, canvas.width, canvas.height)
-  context.drawImage(image, 0, 0)
+    context.fillStyle = '#ffffff'
+    context.fillRect(0, 0, canvas.width, canvas.height)
+    context.drawImage(image, 0, 0)
 
-  const imageData = canvas.toDataURL('image/png')
-  if (!imageData.startsWith('data:image/png')) throw new Error('PDF 导出失败：浏览器未生成 PNG 数据')
-  const pdf = new jsPDF({
-    orientation: canvas.width > canvas.height ? 'landscape' : 'portrait',
-    unit: 'px',
-    format: [canvas.width, canvas.height],
-  })
+    const imageData = canvas.toDataURL('image/png')
+    if (!imageData.startsWith('data:image/png')) throw new Error('PDF 导出失败：浏览器未生成 PNG 数据')
+    const pdf = new jsPDF({
+      orientation: canvas.width > canvas.height ? 'landscape' : 'portrait',
+      unit: 'px',
+      format: [canvas.width, canvas.height],
+    })
 
-  pdf.addImage(imageData, 'PNG', 0, 0, canvas.width, canvas.height)
+    pdf.addImage(imageData, 'PNG', 0, 0, canvas.width, canvas.height)
+    if (!canDownload()) return false
     pdf.save(fileName)
+    return true
   } finally {
     URL.revokeObjectURL(url)
   }

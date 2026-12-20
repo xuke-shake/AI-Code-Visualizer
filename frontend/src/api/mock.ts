@@ -1,3 +1,4 @@
+import type { QuestionRecord } from './qa'
 import type { AxiosAdapter, AxiosRequestConfig, AxiosResponse, InternalAxiosRequestConfig } from 'axios'
 import type {
   ApiResponse,
@@ -11,6 +12,7 @@ import type {
   ProjectQuery,
   RegisterPayload,
   TaskProgressEvent,
+  TaskResult,
   UserProfile,
 } from '@/types'
 
@@ -42,6 +44,17 @@ const tasks: TaskProgressEvent[] = []
 const projectOwners = new Map<string, string>()
 const projectTrees = new Map<string, FileTreeNode[]>()
 const projectDiagrams = new Map<string, DiagramDetail>()
+const analyzedDiagrams = new Map<string, DiagramDetail>()
+const diagramVersions = new Map<string, DiagramDetail>()
+const taskResults = new Map<string, TaskResult>()
+const mockQuestions: Array<QuestionRecord & { userId: string }> = []
+const mockFunctionRevision = 'mock:index:v1'
+const mockFunctions = [
+  { id: 31, name: 'check_access', file_path: 'auth.py', start_line: 1, end_line: 2, source_revision: mockFunctionRevision, value: 'auth-role' },
+  { id: 32, name: 'check_access', file_path: 'admin.py', start_line: 3, end_line: 4, source_revision: mockFunctionRevision, value: 'admin-role' },
+]
+type MockFunction = typeof mockFunctions[number]
+const taskCreatedAt = new Map<string, string>()
 const uploads = new Map<number, { filename: string; sizeBytes: number }>()
 let nextEntityId = 100
 
@@ -90,6 +103,7 @@ function buildFileTree(): FileTreeNode[] {
         { id: uid('file'), name: 'workflow.service.ts', path: 'server/workflow.service.ts', type: 'file' },
       ],
     },
+    ...mockFunctions.map((item): FileTreeNode => ({ id: uid('file'), name: item.file_path, path: item.file_path, type: 'file' })),
     { id: uid('file'), name: 'README.md', path: 'README.md', type: 'file' },
   ]
 }
@@ -278,7 +292,7 @@ function seedData(): void {
   projects.push(project)
   projectOwners.set(project.id, '1')
   projectTrees.set(project.id, buildFileTree())
-  projectDiagrams.set(project.id, {
+  rememberDiagram({
     id: '20',
     projectId: project.id,
     type: 'flowchart',
@@ -329,6 +343,8 @@ function getCurrentUser(config: AxiosRequestConfig): UserProfile | null {
 
 function simulateTask(projectId: string, type: MockTaskType, onDone: () => void): string {
   const taskId = entityId()
+  taskCreatedAt.set(taskId, now())
+  emitTask({ projectId, taskId, type, progress: 0, status: 'pending', message: '等待执行', updatedAt: now() })
   const steps = [
     { progress: 10, message: '开始处理任务' },
     { progress: 35, message: '解析仓库结构与业务节点' },
@@ -380,11 +396,35 @@ function toBackendProject(project: ProjectItem): Record<string, unknown> {
     source_type: project.sourceType,
     status: project.status === 'idle' ? 'created' : project.status === 'error' ? 'failed' : project.status,
     file_count: projectTrees.get(project.id)?.length ?? 0,
-    last_index_version: null,
+    last_index_version: project.status === 'ready' ? mockFunctionRevision : null,
     config_json: null,
     created_at: project.createdAt,
     updated_at: project.updatedAt,
   }
+}
+
+function backendDiagramType(type: DiagramType): string {
+  return type === 'sequenceDiagram' ? 'sequence' : type === 'stateDiagram' ? 'state' : type === 'classDiagram' ? 'architecture' : 'flowchart'
+}
+
+function rememberDiagram(diagram: DiagramDetail): void {
+  analyzedDiagrams.set(diagram.id, diagram)
+  const latest = projectDiagrams.get(diagram.projectId)
+  if (!latest || backendId(diagram.id) >= backendId(latest.id)) projectDiagrams.set(diagram.projectId, diagram)
+  diagramVersions.set(diagram.id + ':' + diagram.version, structuredClone(diagram))
+}
+
+function versionSummaries(projectId: string) {
+  return [...diagramVersions.values()].filter((item) => item.projectId === projectId)
+    .sort((a, b) => backendId(b.id) - backendId(a.id) || b.version - a.version)
+    .map((item) => ({
+      id: backendId(item.id), title: item.title, diagram_type: backendDiagramType(item.type),
+      version: item.version, saved_at: item.updatedAt,
+    }))
+}
+
+function functionExcerpt(scope: MockFunction): string {
+  return "def " + scope.name + "():\n    return '" + scope.value + "'"
 }
 
 function toBackendDiagram(diagram: DiagramDetail): Record<string, unknown> {
@@ -393,10 +433,13 @@ function toBackendDiagram(diagram: DiagramDetail): Record<string, unknown> {
     project_id: backendId(diagram.projectId),
     creator_id: 1,
     title: diagram.title,
-    diagram_type: diagram.type === 'sequenceDiagram' ? 'sequence' : diagram.type === 'stateDiagram' ? 'state' : diagram.type === 'classDiagram' ? 'architecture' : 'flowchart',
+    diagram_type: backendDiagramType(diagram.type),
     prompt: null,
     mermaid_code: diagram.mermaidCode,
     node_mapping_json: Object.fromEntries(Object.entries(diagram.sourceMap).map(([key, value]) => [key, {
+      node_id: key,
+      object_label: value.objectLabel ?? key,
+      code_version: value.codeVersion ?? mockFunctionRevision,
       file_path: value.filePath,
       start_line: value.startLine,
       end_line: value.endLine,
@@ -405,6 +448,9 @@ function toBackendDiagram(diagram: DiagramDetail): Record<string, unknown> {
     version: diagram.version,
     is_outdated: diagram.outdated,
     created_at: diagram.updatedAt,
+    saved_at: diagram.updatedAt,
+    code_version: diagram.codeVersion,
+    versions: versionSummaries(diagram.projectId),
   }
 }
 
@@ -504,7 +550,7 @@ async function handleProjects(config: AxiosRequestConfig): Promise<AxiosResponse
     projects.unshift(project)
     projectOwners.set(project.id, user?.id ?? '1')
     projectTrees.set(project.id, buildFileTree())
-    projectDiagrams.set(project.id, {
+    rememberDiagram({
       id: entityId(),
       projectId: project.id,
       type: 'flowchart',
@@ -536,6 +582,12 @@ async function handleProjects(config: AxiosRequestConfig): Promise<AxiosResponse
       projectOwners.delete(projectId)
       projectTrees.delete(projectId)
       projectDiagrams.delete(projectId)
+      for (const [key, value] of diagramVersions) {
+        if (value.projectId === projectId) diagramVersions.delete(key)
+      }
+      for (const [key, value] of analyzedDiagrams) {
+        if (value.projectId === projectId) analyzedDiagrams.delete(key)
+      }
     }
     return createResponse({ deleted: true }, '项目已删除')
   }
@@ -552,7 +604,8 @@ async function handleProjects(config: AxiosRequestConfig): Promise<AxiosResponse
       project.status = 'ready'
       project.updatedAt = now()
     })
-    return createResponse({ task_id: Number(taskId), status: 'running', progress: 10 }, '已开始解析仓库')
+    const background = parseBody<{ mode?: string }>(config).mode === 'async'
+    return createResponse({ task_id: Number(taskId), status: background ? 'pending' : 'running', progress: background ? 0 : 10 }, '已开始解析仓库')
   }
 
   if (method === 'post' && config.url?.endsWith('/sync') && projectId) {
@@ -589,10 +642,61 @@ async function handleProjects(config: AxiosRequestConfig): Promise<AxiosResponse
   throw new Error('未找到项目接口')
 }
 
+function handleWorkbench(config: AxiosRequestConfig): AxiosResponse<ApiResponse<unknown>> {
+  const user = getCurrentUser(config)
+  const projectId = config.url?.match(/\/api\/projects\/(\d+)\//)?.[1]
+  const questionId = config.url?.match(/^\/api\/questions\/(\d+)$/)?.[1]
+  if (!user) return createResponse(null, '未登录', 401)
+  if (questionId) {
+    const item = mockQuestions.find((question) => question.id === Number(questionId) && question.userId === user.id)
+    return item ? createResponse(item) : createResponse(null, '问答记录不存在', 404)
+  }
+  const project = filterProjectsByUser(user).find((item) => item.id === projectId)
+  if (!project) return createResponse(null, '项目不存在', 404)
+  if (config.url?.endsWith('/functions')) {
+    return createResponse(project.status === 'ready' ? mockFunctions : [])
+  }
+  if (config.method === 'get') {
+    return createResponse(mockQuestions.filter((item) => item.project_id === Number(projectId) && item.userId === user.id))
+  }
+  const body = parseBody<{ question: string; function_id?: number; source_revision?: string }>(config)
+  const scope = body.function_id === undefined ? mockFunctions[0] : mockFunctions.find((item) => item.id === body.function_id)
+  if (!scope || (body.function_id !== undefined && body.source_revision !== mockFunctionRevision)) {
+    return createResponse(null, '演示函数不存在或版本过期', 404)
+  }
+  const locate = body.function_id !== undefined && /定义在哪/.test(body.question)
+  const matched = locate || /check_access|权限|访问|角色|认证|返回|登录/.test(body.question)
+  const answer: QuestionRecord & { userId: string } = {
+    id: backendId(entityId()), project_id: Number(projectId), userId: user.id, question: body.question,
+    function_id: body.function_id ?? null, inference: { mode: locate ? 'index' : 'mock' },
+    answer: locate ? scope.name + ' 定义在 ' + scope.file_path + ' 第 ' + scope.start_line + ' 行 [1]。' : matched ? "演示函数返回 '" + scope.value + "' [1]。" : '演示源码没有足够的依据。',
+    status: matched ? 'answered' : 'insufficient_evidence', reason: null, source_revision: mockFunctionRevision,
+    created_at: now(),
+    evidence: matched ? [{
+      id: 1, file: scope.file_path, start_line: scope.start_line, end_line: scope.end_line,
+      content: functionExcerpt(scope), symbol: scope.name, revision: mockFunctionRevision,
+    }] : [],
+  }
+  mockQuestions.unshift(answer)
+  return createResponse(answer)
+}
+
 async function handleDiagram(config: AxiosRequestConfig): Promise<AxiosResponse<ApiResponse<any>>> {
   const method = config.method?.toLowerCase()
   const projectId = config.url?.match(/\/api\/projects\/([^/]+)/)?.[1]
   const diagramId = config.url?.match(/\/api\/diagrams\/([^/]+)/)?.[1]
+
+  if (method === 'get' && projectId && config.url?.endsWith('/diagram-versions')) {
+    return createResponse(versionSummaries(projectId))
+  }
+
+  const versionRoute = config.url?.match(/\/diagrams\/(\d+)\/versions\/(\d+)$/)
+  if (method === 'get' && projectId && versionRoute) {
+    const snapshot = diagramVersions.get(versionRoute[1] + ':' + versionRoute[2])
+    return snapshot?.projectId === projectId
+      ? createResponse(toBackendDiagram(snapshot))
+      : createResponse(null, '图表版本不存在', 404)
+  }
 
   if (method === 'post' && config.url?.match(/\/api\/projects\/[^/]+\/analysis$/)) {
     if (!projectId) throw new Error('缺少项目 ID')
@@ -603,31 +707,69 @@ async function handleDiagram(config: AxiosRequestConfig): Promise<AxiosResponse<
       type: body.diagram_type === 'sequence' ? 'sequenceDiagram' : body.diagram_type === 'state' ? 'stateDiagram' : body.diagram_type === 'architecture' ? 'classDiagram' : 'flowchart',
       selectedPaths: body.parameters?.selectedPaths ?? [],
     }
+    const scope = mockFunctions.find((item) => item.id === body.function_id)
+    if (body.function_id !== undefined && (!scope || body.source_revision !== mockFunctionRevision)) {
+      return createResponse(null, '演示函数不存在或版本过期', 404)
+    }
     let taskId = ''
-    await new Promise<void>((resolve) => {
+    const completed = new Promise<number>((resolve) => {
       taskId = simulateTask(projectId, 'diagram', () => {
-      const built = buildMermaid(payload.type, project.name, payload.instruction)
-      projectDiagrams.set(projectId, {
-        id: entityId(),
-        projectId,
-        type: payload.type,
-        version: 1,
-        outdated: false,
-        updatedAt: now(),
-        ...built,
-      })
-      project.diagramCount = 1
-      project.status = 'ready'
-      project.updatedAt = now()
-      resolve()
+        const built = buildMermaid(payload.type, project.name, payload.instruction)
+        if (scope && payload.type === 'flowchart') {
+          built.mermaidCode = 'flowchart TD\n    fn["' + scope.name + ' · ' + scope.file_path + '"]'
+          built.sourceMap = { fn: {
+            objectLabel: scope.name + ' · ' + scope.file_path,
+            filePath: scope.file_path, startLine: scope.start_line, endLine: scope.end_line,
+            code: functionExcerpt(scope), codeVersion: mockFunctionRevision,
+          } }
+        }
+        const diagram: DiagramDetail = {
+          id: entityId(), projectId, type: payload.type, version: 1, outdated: false, updatedAt: now(),
+          ...built, codeVersion: mockFunctionRevision,
+        }
+        rememberDiagram(diagram)
+        taskResults.set(taskId, {
+          diagram_id: backendId(diagram.id), diagram_version: diagram.version, code_version: mockFunctionRevision,
+          analysis_scope: scope ? {
+            kind: 'function', paths: [scope.file_path],
+            function: { id: scope.id, path: scope.file_path, name: scope.name, qualified_name: scope.name,
+              start_line: scope.start_line, end_line: scope.end_line },
+          } : { kind: 'files', paths: payload.selectedPaths },
+        })
+        project.diagramCount = 1
+        project.status = 'ready'
+        project.updatedAt = now()
+        resolve(backendId(diagram.id))
       })
     })
-    const diagram = projectDiagrams.get(projectId)
-    return createResponse({ task_id: Number(taskId), status: 'success', diagram_id: diagram ? Number(diagram.id.replace(/\D/g, '')) || 1 : null }, '图表生成成功')
+    if (body.mode === 'async') {
+      return createResponse({ task_id: backendId(taskId), status: 'pending', diagram_id: null }, '图表任务已提交')
+    }
+    return createResponse({ task_id: backendId(taskId), status: 'success', diagram_id: await completed }, '图表生成成功')
   }
 
+  if (method === 'get' && projectId && config.url?.endsWith('/diagrams')) {
+    const user = getCurrentUser(config)
+    if (!user || !filterProjectsByUser(user).some((p) => p.id === projectId)) return createResponse(null, '项目不存在', 404)
+    return createResponse([...analyzedDiagrams.values()].filter((item) => item.projectId === projectId).map((item) => toBackendDiagram(item)))
+  }
+  if (method === 'delete' && diagramId) {
+    const target = analyzedDiagrams.get(diagramId)
+    const user = getCurrentUser(config)
+    if (!user || !target || !filterProjectsByUser(user).some((p) => p.id === target.projectId)
+        || target.projectId !== String(config.params?.project_id)) return createResponse(null, '图表不存在', 404)
+    if (target.version !== config.params?.base_version) return createResponse(null, '图表版本发生变化', 409)
+    analyzedDiagrams.delete(diagramId)
+    for (const [key, item] of diagramVersions) if (item.id === diagramId) diagramVersions.delete(key)
+    if (projectDiagrams.get(target.projectId)?.id === diagramId) {
+      projectDiagrams.delete(target.projectId)
+      const latest = [...analyzedDiagrams.values()].reverse().find((item) => item.projectId === target.projectId)
+      if (latest) projectDiagrams.set(target.projectId, latest)
+    }
+    return createResponse({ deleted: true, id: backendId(diagramId) })
+  }
   if (method === 'get' && diagramId) {
-    const diagram = [...projectDiagrams.values()].find((item) => item.id === diagramId || item.id.replace(/\D/g, '') === diagramId)
+    const diagram = analyzedDiagrams.get(diagramId) ?? [...projectDiagrams.values()].find((item) => item.id === diagramId)
     if (!diagram) throw new Error('图表不存在')
     return createResponse(toBackendDiagram(diagram))
   }
@@ -639,30 +781,60 @@ async function handleDiagram(config: AxiosRequestConfig): Promise<AxiosResponse<
 
   if (method === 'patch' && diagramId) {
     const payload = parseBody<Record<string, any>>(config)
-    const diagram = [...projectDiagrams.values()].find((item) => item.id === diagramId || item.id.replace(/\D/g, '') === diagramId)
+    const diagram = analyzedDiagrams.get(diagramId) ?? [...projectDiagrams.values()].find((item) => item.id === diagramId)
     if (!diagram) throw new Error('图表不存在')
-    diagram.mermaidCode = payload.mermaid_code ?? diagram.mermaidCode
-    diagram.title = payload.title ?? diagram.title
-    diagram.outdated = false
-    diagram.version += 1
-    diagram.updatedAt = now()
-    return createResponse(toBackendDiagram(diagram), '图表保存成功')
+    if (payload.base_version !== diagram.version) return createResponse(null, '图表版本已更新', 409)
+    const saved = { ...diagram, mermaidCode: payload.mermaid_code ?? diagram.mermaidCode,
+      title: payload.title ?? diagram.title, version: diagram.version + 1, updatedAt: now() }
+    rememberDiagram(saved)
+    return createResponse(toBackendDiagram(saved), '图表保存成功')
   }
 
   if (method === 'post' && diagramId && config.url?.endsWith('/export')) {
-    const diagram = [...projectDiagrams.values()].find((item) => item.id === diagramId || item.id.replace(/\D/g, '') === diagramId)
+    const diagram = analyzedDiagrams.get(diagramId) ?? [...projectDiagrams.values()].find((item) => item.id === diagramId)
     const payload = parseBody<{ format: 'svg' | 'png' | 'pdf' | 'markdown' }>(config)
     return createResponse({ download_url: '', object_key: `${diagram?.title ?? 'diagram'}.${payload.format === 'markdown' ? 'md' : payload.format}`, format: payload.format })
   }
 
   if (method === 'post' && diagramId && config.url?.endsWith('/share')) {
-    const diagram = [...projectDiagrams.values()].find((item) => item.id === diagramId || item.id.replace(/\D/g, '') === diagramId)
+    const diagram = analyzedDiagrams.get(diagramId) ?? [...projectDiagrams.values()].find((item) => item.id === diagramId)
     if (!diagram) throw new Error('图表不存在')
     diagram.shareUrl = `/share/${uid('share')}`
     return createResponse({ share_url: diagram.shareUrl, share_token: uid('token'), expires_at: now() }, '分享链接已生成')
   }
 
   throw new Error('未找到图表接口')
+}
+
+function handleTasks(config: AxiosRequestConfig): AxiosResponse<ApiResponse<any>> {
+  const visibleProjects = new Set(filterProjectsByUser(getCurrentUser(config)).map((project) => project.id))
+  const uniqueTasks = new Map<string, TaskProgressEvent>()
+  // emitTask keeps snapshots newest first. Pick the first snapshot of each task.
+  for (const task of [...tasks].reverse()) {
+    if (visibleProjects.has(task.projectId)) uniqueTasks.set(task.taskId, task)
+  }
+  const items = Array.from(uniqueTasks.values())
+    .sort((a, b) => backendId(b.taskId) - backendId(a.taskId))
+    .map((task) => ({
+      id: backendId(task.taskId), project_id: backendId(task.projectId), task_type: task.type,
+      status: task.status === 'error' ? 'failed' : task.status, progress: task.progress, message: task.message,
+      stage: task.status === 'success' ? 'finished' : task.status === 'pending' ? 'queued'
+        : task.status === 'error' ? 'failed' : task.type === 'diagram' ? 'analyzing' : 'parsing',
+      diagram_id: taskResults.get(task.taskId)?.diagram_id ?? null,
+      result_json: taskResults.get(task.taskId) ?? null,
+      created_at: taskCreatedAt.get(task.taskId) ?? task.updatedAt,
+      finished_at: task.status === 'success' ? task.updatedAt : null,
+    }))
+  const id = config.url?.match(/\/api\/tasks\/(\d+)$/)?.[1]
+  if (id && config.method === 'get') {
+    const item = items.find((task) => String(task.id) === id)
+    return item ? createResponse(item) : createResponse(null, '任务不存在', 404, 200)
+  }
+  if (config.url === '/api/tasks' && config.method === 'get') {
+    const { page = 1, page_size = 50 } = config.params ?? {}
+    return createResponse({ items: items.slice((page - 1) * page_size, page * page_size), total: items.length, page, page_size })
+  }
+  return createResponse(null, '该任务无法重试', 409, 200)
 }
 
 async function handleAdmin(config: AxiosRequestConfig): Promise<AxiosResponse<ApiResponse<any>>> {
@@ -703,6 +875,9 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     if (config.url?.startsWith('/api/auth/')) {
       return await handleAuth(config)
     }
+    if (config.url?.endsWith('/functions') || config.url?.includes('/questions')) {
+      return handleWorkbench(config)
+    }
     if (config.url?.includes('/analysis') || config.url?.includes('/diagram')) {
       return await handleDiagram(config)
     }
@@ -711,6 +886,9 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     }
     if (config.url?.startsWith('/api/projects')) {
       return await handleProjects(config)
+    }
+    if (config.url?.startsWith('/api/tasks')) {
+      return handleTasks(config)
     }
     if (config.url?.startsWith('/api/admin')) {
       return await handleAdmin(config)

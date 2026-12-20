@@ -5,10 +5,11 @@ import type { DiagramType } from '@/types'
 const props = defineProps<{
   pending: boolean
   selectedCount: number
+  currentFunction?: string
 }>()
 
 const emit = defineEmits<{
-  generate: [payload: { instruction: string; type: DiagramType }]
+  generate: [payload: { instruction: string; type: DiagramType; selectedFunction?: string; useCurrentFunction?: boolean }]
 }>()
 
 const form = reactive({
@@ -16,11 +17,12 @@ const form = reactive({
   type: 'flowchart' as DiagramType,
 })
 const validationMessage = ref('')
+const functionName = ref('')
 
-function submit(): void {
+function submit(useCurrentFunction = false): void {
   validationMessage.value = ''
   if (props.pending) return
-  if (props.selectedCount === 0) {
+  if (!useCurrentFunction && props.selectedCount === 0) {
     validationMessage.value = '请至少选择一个已解析文件。'
     return
   }
@@ -33,7 +35,11 @@ function submit(): void {
     validationMessage.value = '生成指令不能超过 4000 个字符。'
     return
   }
-  emit('generate', { ...form, instruction })
+  const selectedFunction = functionName.value.trim()
+  emit('generate', {
+    ...form, instruction,
+    ...(useCurrentFunction ? { useCurrentFunction } : selectedFunction ? { selectedFunction } : {}),
+  })
 }
 </script>
 
@@ -48,6 +54,7 @@ function submit(): void {
     </div>
 
     <textarea v-model="form.instruction" placeholder="请输入生成图表的中文指令" />
+    <input v-model="functionName" maxlength="512" aria-label="函数（可选）" placeholder="函数（可选），如 run 或 src/main.py::App.run" />
     <p v-if="validationMessage" class="validation-message">{{ validationMessage }}</p>
 
     <div class="chat-actions">
@@ -57,9 +64,13 @@ function submit(): void {
         <option value="stateDiagram">状态图</option>
         <option value="classDiagram">架构类图</option>
       </select>
-      <button class="btn-primary" :disabled="pending || selectedCount === 0" @click="submit">
-        {{ pending ? '生成中...' : selectedCount === 0 ? '请先选择文件' : '生成图表' }}
+      <button class="btn-primary" :disabled="pending || selectedCount === 0" @click="submit()">
+        {{ pending ? '提交中…' : selectedCount === 0 ? '请先选择文件' : '生成图表' }}
       </button>
+      <button
+        v-if="currentFunction" class="btn-secondary function-generation" :disabled="pending"
+        @click="submit(true)"
+      >生成当前函数图</button>
     </div>
   </section>
 </template>
@@ -103,6 +114,9 @@ textarea {
   flex: 1;
   min-height: 0;
   resize: none;
+}
+.function-generation {
+  grid-column: 1 / -1;
 }
 .validation-message {
   margin: 0;

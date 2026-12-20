@@ -10,18 +10,22 @@ const props = defineProps<{
 }>()
 
 const percent = computed(() => props.task?.progress ?? 0)
-const statusLabel = (status: TaskProgressEvent['status']) => status === 'error' ? '执行失败' : status === 'success' ? '执行完成' : status === 'pending' ? '等待执行' : '处理中'
+function statusLabel({ status, queryStatus }: TaskProgressEvent): string {
+  if (queryStatus) return queryStatus === 'recovering' ? '查询恢复中' : '查询中断'
+  return status === 'error' ? '执行失败' : status === 'success' ? '执行完成' : status === 'pending' ? '等待执行' : '处理中'
+}
 const failures = computed(() => props.task?.diagnostics?.filter((item) => ['failed', 'partial'].includes(item.status)) ?? [])
 </script>
 
 <template>
   <section class="page-card progress-card">
-    <div class="progress-header app-panel-title">
+    <div class="progress-header app-panel-title" :data-task-id="task?.taskId">
       <div>
         <h3 class="section-title">任务进度</h3>
-        <p class="muted">连接：{{ socketStatus }} <span v-if="task" class="badge">{{ statusLabel(task.status) }}</span></p>
+        <p class="muted">连接：{{ socketStatus }} <span v-if="task" class="badge">{{ statusLabel(task) }}</span></p>
       </div>
-      <strong>{{ toPercent(percent) }}</strong>
+      <strong v-if="task">{{ toPercent(percent) }}</strong>
+      <span v-else class="muted">暂无当前任务</span>
     </div>
 
     <ul v-if="failures.length" class="diagnostics">
@@ -33,8 +37,8 @@ const failures = computed(() => props.task?.diagnostics?.filter((item) => ['fail
     </div>
 
     <div class="timeline">
-      <article v-for="item in history.slice(0, 3)" :key="`${item.taskId}-${item.updatedAt}`">
-        <span class="badge">{{ item.type }} · {{ statusLabel(item.status) }}</span>
+      <article v-for="item in history.slice(0, 3)" :key="`${item.taskId}-${item.updatedAt}`" :data-task-id="item.taskId">
+        <span class="badge">任务 #{{ item.taskId }} · {{ statusLabel(item) }}</span>
         <span class="message">{{ item.message }}</span>
         <strong>{{ item.progress }}%</strong>
       </article>

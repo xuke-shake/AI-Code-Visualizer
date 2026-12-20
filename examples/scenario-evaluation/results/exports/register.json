@@ -1,0 +1,127 @@
+[
+  {
+    "title": "路径 1 · return 'DUPLICATE'",
+    "condition": "duplicate 成立",
+    "inputs": "{\"duplicate\": true, \"age\": 1}",
+    "expected": "",
+    "rule": "",
+    "start": 10,
+    "end": 11,
+    "status": "待确认",
+    "file": "business.py",
+    "function": "register",
+    "version": "upload:5:v3:cd3c11f2915821f1f8137038cc585563",
+    "origin": "rules",
+    "behavior": "return 'DUPLICATE'",
+    "suggestion": "",
+    "steps": [
+      {
+        "line": 10,
+        "test": "duplicate",
+        "taken": true
+      }
+    ],
+    "evidence": "    if duplicate:\n        return \"DUPLICATE\"",
+    "defect": null
+  },
+  {
+    "title": "路径 2 · return 'UNDERAGE'",
+    "condition": "duplicate 不成立 且 age < 18 成立",
+    "inputs": "{\"duplicate\": false, \"age\": 17}",
+    "expected": "",
+    "rule": "",
+    "start": 10,
+    "end": 13,
+    "status": "待确认",
+    "file": "business.py",
+    "function": "register",
+    "version": "upload:5:v3:cd3c11f2915821f1f8137038cc585563",
+    "origin": "rules",
+    "behavior": "return 'UNDERAGE'",
+    "suggestion": "",
+    "steps": [
+      {
+        "line": 10,
+        "test": "duplicate",
+        "taken": false
+      },
+      {
+        "line": 12,
+        "test": "age < 18",
+        "taken": true
+      }
+    ],
+    "evidence": "    if duplicate:\n        return \"DUPLICATE\"\n    if age < 18:\n        return \"UNDERAGE\"",
+    "defect": null
+  },
+  {
+    "title": "路径 3 · raise ValueError('INVALID_AGE')",
+    "condition": "duplicate 不成立 且 age < 18 不成立 且 age > 120 成立",
+    "inputs": "{\"duplicate\": false, \"age\": 121}",
+    "expected": "",
+    "rule": "",
+    "start": 10,
+    "end": 15,
+    "status": "待确认",
+    "file": "business.py",
+    "function": "register",
+    "version": "upload:5:v3:cd3c11f2915821f1f8137038cc585563",
+    "origin": "rules",
+    "behavior": "raise ValueError('INVALID_AGE')",
+    "suggestion": "",
+    "steps": [
+      {
+        "line": 10,
+        "test": "duplicate",
+        "taken": false
+      },
+      {
+        "line": 12,
+        "test": "age < 18",
+        "taken": false
+      },
+      {
+        "line": 14,
+        "test": "age > 120",
+        "taken": true
+      }
+    ],
+    "evidence": "    if duplicate:\n        return \"DUPLICATE\"\n    if age < 18:\n        return \"UNDERAGE\"\n    if age > 120:\n        raise ValueError(\"INVALID_AGE\")",
+    "defect": null
+  },
+  {
+    "title": "路径 4 · return 'CREATED'",
+    "condition": "duplicate 不成立 且 age < 18 不成立 且 age > 120 不成立",
+    "inputs": "{\"duplicate\": false, \"age\": 18}",
+    "expected": "",
+    "rule": "",
+    "start": 10,
+    "end": 16,
+    "status": "待确认",
+    "file": "business.py",
+    "function": "register",
+    "version": "upload:5:v3:cd3c11f2915821f1f8137038cc585563",
+    "origin": "rules",
+    "behavior": "return 'CREATED'",
+    "suggestion": "",
+    "steps": [
+      {
+        "line": 10,
+        "test": "duplicate",
+        "taken": false
+      },
+      {
+        "line": 12,
+        "test": "age < 18",
+        "taken": false
+      },
+      {
+        "line": 14,
+        "test": "age > 120",
+        "taken": false
+      }
+    ],
+    "evidence": "    if duplicate:\n        return \"DUPLICATE\"\n    if age < 18:\n        return \"UNDERAGE\"\n    if age > 120:\n        raise ValueError(\"INVALID_AGE\")\n    return \"CREATED\"",
+    "defect": null
+  }
+]

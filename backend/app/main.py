@@ -10,6 +10,7 @@ from app.core.config import get_settings
 from app.core.exceptions import AppException
 from app.core.middleware import TraceIdMiddleware
 from app.core.responses import fail
+from app.tasks.common import mark_interrupted_tasks
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
@@ -42,6 +43,8 @@ def _validation_message(exc: RequestValidationError) -> str:
         return "昵称不能为空"
     if field == "password":
         return "密码长度必须在8到128位之间"
+    if field == "question":
+        return "问题去除首尾空白后应为 2 至 4000 个字符"
     if field == "email":
         return "请输入有效的邮箱"
     if error_type == "extra_forbidden":
@@ -71,6 +74,10 @@ def create_app() -> FastAPI:
     app.add_middleware(TraceIdMiddleware)
 
     app.include_router(api_router)
+
+    @app.on_event("startup")
+    def _mark_orphan_tasks_interrupted() -> None:
+        mark_interrupted_tasks()
 
     @app.get("/health")
     def health():

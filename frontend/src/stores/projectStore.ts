@@ -36,33 +36,40 @@ export const useProjectStore = defineStore('project', () => {
     return project
   }
 
-  async function updateProject(projectId: string, payload: Partial<ProjectItem>): Promise<void> {
+  async function updateProject(projectId: string, payload: Partial<ProjectItem> & { zipFile?: File | null }): Promise<void> {
     await updateProjectApi(projectId, payload)
     await fetchProjects()
   }
 
-  async function removeProject(projectId: string): Promise<void> {
+  async function deleteProject(projectId: string): Promise<void> {
+    if (!await deleteProjectApi(projectId)) throw new Error('服务端未确认删除')
     if (currentProject.value?.id === projectId) {
       projectRequestSequence += 1
       currentProject.value = null
       fileTree.value = []
       loading.value = false
     }
-    await deleteProjectApi(projectId)
+    projectList.value = projectList.value.filter((item) => item.id !== projectId)
+  }
+
+  async function removeProject(projectId: string): Promise<void> {
+    await deleteProject(projectId)
     await fetchProjects()
   }
 
-  async function removeProjects(projectIds: string[]): Promise<void> {
+  async function removeProjects(projectIds: string[], onDeleted: (id: string) => void): Promise<string[]> {
+    const failures: string[] = []
     for (const id of projectIds) {
-      if (currentProject.value?.id === id) {
-        projectRequestSequence += 1
-        currentProject.value = null
-        fileTree.value = []
-        loading.value = false
+      try {
+        await deleteProject(id)
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : '删除失败'
+        failures.push('项目 #' + id + '：' + message)
+        continue
       }
-      await deleteProjectApi(id)
+      onDeleted(id)
     }
-    await fetchProjects()
+    return failures
   }
 
   async function selectProject(projectId: string): Promise<void> {
@@ -103,13 +110,13 @@ export const useProjectStore = defineStore('project', () => {
     return paths.filter((path) => valid.has(path))
   }
 
-  async function parseCurrentProject(): Promise<{ taskId: number; status: string; progress: number } | null> {
+  async function parseCurrentProject(mode: 'sync' | 'async' = 'sync'): Promise<{ taskId: number; status: string; progress: number } | null> {
     if (!currentProject.value) return null
     const projectId = currentProject.value.id
     const sequence = projectRequestSequence
     parsing.value = true
     try {
-      const result = await parseProjectApi(projectId)
+      const result = await parseProjectApi(projectId, mode)
       if (sequence === projectRequestSequence && currentProject.value?.id === projectId) {
         currentProject.value.status = result.status === 'success' ? 'ready' : result.status === 'failed' ? 'error' : 'parsing'
       }

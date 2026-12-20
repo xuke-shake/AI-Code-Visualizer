@@ -102,7 +102,16 @@ def sdk(monkeypatch, usage, content='flowchart TD\nA-->B', error=False):
         def __init__(self, **kwargs):
             state['options'] = kwargs
             self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
+            self.responses = SimpleNamespace(create=self.respond)
+        def respond(self, **kwargs):
+            assert 'input' in kwargs and 'messages' not in kwargs and kwargs['store'] is False
+            state['requests'] += 1
+            if error:
+                raise RuntimeError('local simulated timeout')
+            tokens = None if usage is None else SimpleNamespace(input_tokens=usage.prompt_tokens, output_tokens=usage.completion_tokens)
+            return SimpleNamespace(output_text=content, usage=tokens)
         def create(self, **kwargs):
+            assert 'messages' in kwargs and 'input' not in kwargs
             state['requests'] += 1
             if error:
                 raise RuntimeError('local simulated timeout')

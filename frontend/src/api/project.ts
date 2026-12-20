@@ -1,4 +1,5 @@
-﻿import type {
+import type { TaskResult } from '@/types'
+import type {
   CreateProjectPayload,
   FileTreeNode,
   PaginatedResult,
@@ -51,7 +52,13 @@ interface TaskStartOut {
 }
 
 export interface BackendTaskSnapshot {
-  result_json?: { diagnostics?: Array<{ relative_path: string; status: string; message: string }>; retained_old_index?: boolean } | null
+  timeout_pending?: boolean
+  result_json?: TaskResult | null
+  diagram_id?: number | null
+  retry_of?: number | null
+  can_retry?: boolean | null
+  retry_reason?: string | null
+  stage?: string
   id: number
   project_id: number
   task_type: string
@@ -76,6 +83,7 @@ function toProjectItem(item: BackendProject): ProjectItem {
     id: String(item.id),
     name: item.name,
     fileCount: item.file_count,
+    indexVersion: item.last_index_version,
     sourceType: item.source_type,
     status: toProjectStatus(item.status),
     diagramCount: 0,
@@ -160,12 +168,13 @@ export async function createProjectApi(payload: CreateProjectPayload): Promise<P
   return toProjectItem(data.project)
 }
 
-export async function updateProjectApi(projectId: string, payload: Partial<ProjectItem>): Promise<ProjectItem> {
+export async function updateProjectApi(projectId: string, payload: Partial<ProjectItem> & { zipFile?: File | null }): Promise<ProjectItem> {
   const data = await requestData<BackendProject>({
     url: `/api/projects/${projectId}`,
     method: 'patch',
     data: {
       name: payload.name,
+      ...(payload.zipFile ? { upload_id: (await uploadZipFile(payload.zipFile)).upload_id } : {}),
     },
   })
 
@@ -173,27 +182,27 @@ export async function updateProjectApi(projectId: string, payload: Partial<Proje
 }
 
 export async function deleteProjectApi(projectId: string): Promise<boolean> {
-  await requestData<{ deleted: boolean }>({
+  const result = await requestData<{ deleted: boolean }>({
     url: `/api/projects/${projectId}`,
     method: 'delete',
   })
 
-  return true
+  return result.deleted
 }
 
-export async function parseProjectApi(projectId: string): Promise<TaskStartOut> {
+export async function parseProjectApi(projectId: string, mode: 'sync' | 'async' = 'sync'): Promise<TaskStartOut> {
   return requestData<TaskStartOut>({
     url: `/api/projects/${projectId}/parse`,
     method: 'post',
     timeout: OPERATION_TIMEOUT_MS,
     data: {
-      mode: 'sync',
+      mode,
     },
   })
 }
 
-export async function fetchTaskApi(taskId: string): Promise<BackendTaskSnapshot> {
-  return requestData<BackendTaskSnapshot>({ url: `/api/tasks/${taskId}`, method: 'get' })
+export async function fetchTaskApi(taskId: string, signal?: AbortSignal): Promise<BackendTaskSnapshot> {
+  return requestData<BackendTaskSnapshot>({ url: `/api/tasks/${taskId}`, method: 'get', signal })
 }
 
 export async function syncProjectApi(projectId: string): Promise<TaskStartOut> {

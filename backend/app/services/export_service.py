@@ -1,8 +1,11 @@
+import json
+from uuid import uuid4
+from app.services.diagram_service import DiagramService
 from pathlib import Path
 from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.exceptions import AppException, NotFoundException
-from app.models.diagram import Diagram
+from app.models.diagram import Diagram, DiagramVersion
 
 
 class ExportService:
@@ -12,7 +15,7 @@ class ExportService:
         self.db = db
         self.settings = get_settings()
 
-    def export_diagram(self, diagram: Diagram, fmt: str, filename: str | None = None) -> dict:
+    def export_diagram(self, diagram: Diagram, fmt: str, filename: str | None = None, version: int | None = None) -> dict:
         if fmt != "markdown":
             raise AppException(
                 "后端尚未支持真实 SVG/PNG/PDF 导出，请使用前端已成功渲染的画布导出",
@@ -21,14 +24,45 @@ class ExportService:
 
         export_dir = self.settings.storage_path / "exports" / str(diagram.project_id) / str(diagram.id)
         export_dir.mkdir(parents=True, exist_ok=True)
-        stem = filename or f"diagram_{diagram.id}_v{diagram.version}"
+        version = version if version is not None else diagram.version
+        snapshot = self.db.get(DiagramVersion, (diagram.id, version))
+        if not snapshot and version != diagram.version:
+            raise NotFoundException("找不到所选图表版本")
+        data = DiagramService(self.db).serialize_diagram(diagram, snapshot)
+        mapping = data["node_mapping_json"] or {}
+        stem = filename or f"diagram_{diagram.id}_v{version}"
         safe_stem = "".join(ch if ch.isalnum() or ch in "_-" else "_" for ch in stem)[:128]
-        content = f"# {diagram.title}\n\n```mermaid\n{diagram.mermaid_code}\n```\n"
+        content = f"# {data['title']}\n\n```mermaid\n{data['mermaid_code']}\n```\n"
+        revision = data["code_version"]
+        locations = [
+            [key, item["file_path"], item.get("start_line"), item.get("end_line")]
+            for key, item in mapping.items()
+            if revision and isinstance(item, dict) and not item.get("unresolved")
+            and item.get("node_id") == key and item.get("file_path") and item.get("code_version") == revision
+        ]
+        proof = dict(project=str(diagram.project_id), diagram=str(diagram.id), version=version,
+                     revision=revision, draft=False, locations=locations)
+        located = {row[0] for row in locations}
+        proof["calls"] = [
+            dict(site, caller_node=start, target_node=end)
+            for end, item in mapping.items() if end in located
+            for start, sites in item.get("calls_from", {}).items() if start in located
+            for site in sites if site.get("version") == mapping[start].get("file_hash")
+        ]
+        content += "\n## 版本与源码位置\n\n```json\n" + json.dumps(proof, ensure_ascii=False) + "\n```\n"
         suffix = "md"
         # 以确切 diagram_id 隔离同项目不同图表的同名导出。
         object_key = f"exports/{diagram.project_id}/{diagram.id}/{safe_stem}.{suffix}"
         target = self.settings.storage_path / object_key
-        target.write_text(content, encoding="utf-8")
+        try:
+            with target.open("x", encoding="utf-8") as out:
+                out.write(content)
+        except FileExistsError:
+            # An outstanding download must remain bound to its original snapshot.
+            target = target.with_name(f"{safe_stem}_v{version}_{uuid4().hex}.{suffix}")
+            with target.open("x", encoding="utf-8") as out:
+                out.write(content)
+            object_key = target.relative_to(self.settings.storage_path).as_posix()
         return {
             "download_url": f"/api/diagrams/{diagram.id}/export/{target.name}",
             "object_key": object_key,

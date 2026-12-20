@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import StatCard from '@/components/StatCard.vue'
 import { useProjectStore } from '@/stores/projectStore'
 import { useUserStore } from '@/stores/userStore'
 import { formatDateTime, getProjectStatusLabel } from '@/utils/format'
 import { fetchTaskApi } from '@/api/project'
-import type { ProjectItem } from '@/types'
+import { TASK_QUERY_RETRY_DELAYS, trackTask } from '@/api/task'
+import type { ProjectItem, TaskQueryStatus } from '@/types'
 
 const router = useRouter()
 const userStore = useUserStore()
@@ -20,6 +21,11 @@ const zipFileInputRef = ref<HTMLInputElement | null>(null)
 const pageError = ref('')
 const actionMessage = ref('')
 const actionPending = ref(false)
+const parseTask = ref<{ id: number; projectId: string; message: string; queryStatus?: TaskQueryStatus } | null>(null)
+let parseTracker: ReturnType<typeof trackTask> | undefined
+let appliedKeyword = ''
+let pendingPage: number | undefined
+let active = true
 const dialogError = ref('')
 
 const form = reactive({
@@ -113,6 +119,7 @@ function openEditDialog(project?: ProjectItem): void {
   dialogError.value = ''
   const projectToEdit = project || selectedProjects.value[0]
   if (projectToEdit) {
+    selectedZipFile.value = null
     editingId.value = projectToEdit.id
     form.name = projectToEdit.name
     form.sourceType = projectToEdit.sourceType
@@ -140,7 +147,10 @@ async function submitProject(): Promise<void> {
       return
     }
     if (editingId.value) {
-      await projectStore.updateProject(editingId.value, { name: form.name.trim() })
+      await projectStore.updateProject(editingId.value, {
+        name: form.name.trim(),
+        ...(form.sourceType === 'zip' && selectedZipFile.value ? { zipFile: selectedZipFile.value } : {}),
+      })
     } else {
       await projectStore.createProject({ ...form, zipFile: selectedZipFile.value })
     }
@@ -155,9 +165,19 @@ async function submitProject(): Promise<void> {
 
 async function searchProjects(): Promise<void> {
   await runAction(async () => {
-    await projectStore.fetchProjects(keyword.value, 1)
+    appliedKeyword = keyword.value
+    await fetchFilteredPage(1)
     selectedProjectIds.value.clear()
   })
+}
+
+async function fetchFilteredPage(page: number): Promise<void> {
+  pendingPage = page
+  try {
+    await projectStore.fetchProjects(appliedKeyword, page)
+  } finally {
+    pendingPage = undefined
+  }
 }
 
 async function changePage(offset: number): Promise<void> {
@@ -166,7 +186,7 @@ async function changePage(offset: number): Promise<void> {
   const maxPage = Math.ceil(projectStore.pagination.total / projectStore.pagination.pageSize)
   if (next > maxPage) return
   await runAction(async () => {
-    await projectStore.fetchProjects(keyword.value, next)
+    await fetchFilteredPage(next)
     selectedProjectIds.value.clear()
   })
 }
@@ -200,11 +220,47 @@ async function handleParse(): Promise<void> {
     const target = selectedProjects.value[0].id
     projectStore.currentProject = selectedProjects.value[0]
     await runAction(async () => {
-      const result = await projectStore.parseCurrentProject()
-      await showTaskOutcome(target, result, '解析')
-      await projectStore.fetchProjects(keyword.value)
+      const result = await projectStore.parseCurrentProject('async')
+      if (!active || !result) return
+      if (!Number.isSafeInteger(result.taskId) || result.taskId <= 0) throw new Error('解析提交未返回有效任务编号')
+      stopParseTracking()
+      const run = reactive({
+        id: result.taskId, projectId: target, message: '已提交，等待后台解析',
+        queryStatus: undefined as TaskQueryStatus | undefined,
+      })
+      parseTask.value = run
+      const isTracking = () => active && parseTask.value === run
+      parseTracker = trackTask(result.taskId, async (task) => {
+        if (!isTracking()) return
+        if (String(task.projectId) !== run.projectId || task.taskType !== 'parse') {
+          throw new Error('任务与提交的项目不一致')
+        }
+        run.queryStatus = undefined
+        run.message = task.message || (task.status === 'success' ? '解析完成'
+          : task.status === 'failed' ? '解析失败，请在任务中心查看' : '等待后台解析')
+        if (task.status === 'pending' || task.status === 'running') return
+        try {
+          await projectStore.fetchProjects(appliedKeyword, pendingPage ?? projectStore.pagination.page)
+        } catch (cause) {
+          if (isTracking()) pageError.value = cause instanceof Error ? cause.message : '项目列表刷新失败'
+        }
+      }, (_error, recovering) => {
+        if (isTracking()) run.queryStatus = recovering ? 'recovering' : 'interrupted'
+      }, TASK_QUERY_RETRY_DELAYS)
     })
   }
+}
+
+function stopParseTracking(): void {
+  parseTracker?.stop()
+  parseTracker = undefined
+  parseTask.value = null
+}
+
+function retryParseQuery(): void {
+  if (!parseTracker || parseTask.value?.queryStatus !== 'interrupted') return
+  parseTask.value.queryStatus = 'recovering'
+  parseTracker.retry()
 }
 
 async function handleSync(): Promise<void> {
@@ -222,8 +278,20 @@ async function handleSync(): Promise<void> {
 async function handleDelete(): Promise<void> {
   const idsToDelete = Array.from(selectedProjectIds.value)
   await runAction(async () => {
-    await projectStore.removeProjects(idsToDelete)
-    selectedProjectIds.value.clear()
+    let deleted = false
+    const failures = await projectStore.removeProjects(idsToDelete, (id) => {
+      deleted = true
+      selectedProjectIds.value.delete(id)
+      if (parseTask.value?.projectId === id) stopParseTracking()
+    })
+    if (active && deleted) {
+      try {
+        await fetchFilteredPage(projectStore.pagination.page)
+      } catch (cause) {
+        failures.push(cause instanceof Error ? cause.message : '项目列表刷新失败')
+      }
+    }
+    if (failures.length) throw new Error(failures.join('；'))
   })
 }
 
@@ -246,6 +314,11 @@ async function showTaskOutcome(projectId: string, result: { taskId: number; stat
   actionMessage.value = result.status === 'success' ? message : `${operation}任务已提交`
 }
 
+onBeforeUnmount(() => {
+  active = false
+  stopParseTracking()
+})
+
 onMounted(async () => {
   if (!await userStore.hydrate()) return
   await runAction(() => projectStore.fetchProjects())
@@ -264,6 +337,8 @@ onMounted(async () => {
       </div>
       <div class="toolbar">
         <button v-if="userStore.isAdmin" class="btn-secondary" @click="router.push('/admin')">管理员后台</button>
+        <button class="btn-secondary" @click="router.push('/scenarios')">测试场景</button>
+         <button class="btn-secondary" @click="router.push('/tasks')">任务中心</button>
         <button class="btn-primary" @click="openCreateDialog">新建项目</button>
         <button class="btn-secondary" @click="logout">退出</button>
       </div>
@@ -278,10 +353,17 @@ onMounted(async () => {
     <section class="page-card content-card">
       <div v-if="pageError" class="page-card notice error">{{ pageError }}</div>
       <div v-if="actionMessage" class="page-card notice info">{{ actionMessage }}</div>
+      <div v-if="parseTask" class="page-card notice info" :data-parse-task-id="parseTask.id">
+        解析任务 #{{ parseTask.id }} · {{ parseTask.message }}
+        <span v-if="parseTask.queryStatus === 'recovering'"> · 查询恢复中</span>
+        <span v-if="parseTask.queryStatus === 'interrupted'"> · 查询中断</span>
+        <button v-if="parseTask.queryStatus === 'interrupted'" class="btn-secondary" @click="retryParseQuery">重查任务状态</button>
+        <RouterLink :to="{ path: '/tasks', query: { taskId: parseTask.id } }" class="underline">任务中心</RouterLink>
+      </div>
       <div class="toolbar top-tools">
         <input v-model="keyword" placeholder="搜索项目名称" @keyup.enter="searchProjects" />
         <button class="btn-secondary" :disabled="actionPending" @click="searchProjects">搜索</button>
-        <button class="btn-secondary" :disabled="actionPending" @click="runAction(() => projectStore.fetchProjects(keyword))">刷新</button>
+        <button class="btn-secondary" :disabled="actionPending" @click="runAction(() => fetchFilteredPage(projectStore.pagination.page))">刷新</button>
         <div class="selection-actions">
           <button class="btn-secondary" @click="selectAllProjects">全选</button>
           <button class="btn-secondary" @click="clearSelection">取消</button>
@@ -341,7 +423,7 @@ onMounted(async () => {
             </select>
           </label>
           <label v-if="!editingId && form.sourceType === 'git'">仓库地址<input v-model="form.repoUrl" placeholder="https://github.com/&lt;owner&gt;/&lt;repo&gt;" /></label>
-          <label v-else-if="!editingId && form.sourceType === 'zip'">
+          <label v-else-if="form.sourceType === 'zip'">
             <input
               ref="zipFileInputRef"
               type="file"
@@ -350,6 +432,7 @@ onMounted(async () => {
               @change="handleZipFileSelect"
             />
             选择本地 ZIP 文件
+            <small v-if="editingId">可选替换 ZIP。替换后需重新解析，原图保留历史版本。</small>
             <div class="zip-upload-area">
               <button class="btn-secondary" type="button" @click="triggerZipFileSelect">选择本地 ZIP 文件</button>
               <div v-if="selectedZipFile" class="selected-file-name">已选择: {{ selectedZipFile.name }}</div>

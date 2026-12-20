@@ -1,0 +1,66 @@
+[
+  {
+    "value": "**业务预期：** 待确认",
+    "valid": false
+  },
+  {
+    "value": "  > 规则说明：暂无独立依据；我已根据业务规则核对该场景。",
+    "valid": false
+  },
+  {
+    "value": "“业务预期：‘暂无业务规则’”",
+    "valid": false
+  },
+  {
+    "value": "需求说明：；预期结果：；【待人工补充】",
+    "valid": false
+  },
+  {
+    "value": "# 业务预期：\n- 暂无业务规则\n- 本人已经按照需求说明复核了该场景。",
+    "valid": false
+  },
+  {
+    "value": "<待填写>",
+    "valid": false
+  },
+  {
+    "value": "{{expected}}",
+    "valid": false
+  },
+  {
+    "value": "“OK”",
+    "valid": true
+  },
+  {
+    "value": "订单待确认时禁止扣款",
+    "valid": true
+  },
+  {
+    "value": "用户确认后提交订单",
+    "valid": true
+  },
+  {
+    "value": "若 n >= 1.5 则返回 'p.A'",
+    "valid": true
+  },
+  {
+    "value": "返回字面量 '暂无建议;待补充'",
+    "valid": true
+  },
+  {
+    "value": "暂无业务规则；维护期间停止提交。",
+    "valid": true
+  },
+  {
+    "value": "​“暂无业务规则”​",
+    "valid": false
+  },
+  {
+    "value": "核对声明：我已根据业务规则核对该场景。",
+    "valid": false
+  },
+  {
+    "value": "<业务预期:待填写>",
+    "valid": false
+  }
+]
