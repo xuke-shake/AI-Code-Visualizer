@@ -15,7 +15,7 @@ from app.tools.hash_utils import sha256_text
 from app.tools.zip_safety import _normalise_member_name, IGNORED_PARTS as ZIP_IGNORED_PARTS
 
 ALLOWED_EXTENSIONS = {
-    ".py", ".js", ".jsx", ".ts", ".tsx", ".java", ".go",
+    ".py", ".js", ".jsx", ".ts", ".tsx", ".vue", ".java", ".go",
     ".md", ".json", ".yaml", ".yml", ".toml", ".txt",
 }
 IGNORED_PARTS = ZIP_IGNORED_PARTS
@@ -26,6 +26,7 @@ EXT_LANG_MAP = {
     ".jsx": "javascript",
     ".ts": "typescript",
     ".tsx": "typescript",
+    ".vue": "vue",
     ".java": "java",
     ".go": "go",
     ".md": "markdown",

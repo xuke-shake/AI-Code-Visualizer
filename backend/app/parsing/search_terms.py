@@ -195,8 +195,31 @@ class SourceTerms:
     writes: dict[int, set[str]] = field(default_factory=lambda: defaultdict(set))
 
 
-def source_terms(source: str) -> SourceTerms:
+def _script_text(source: str, path: str) -> str:
+    """Index an SFC script/handler slice or TS code without comment tokens."""
+    from app.parsing.vue_parser import typescript_tree
+
+    # Vue event slices start at the attribute and end before its closing quote.
+    if path.lower().endswith(".vue"):
+        source = re.sub(r"""^\s*(?:@|v-on\b)[^\s=]*\s*=\s*["']?""",
+                        lambda m: re.sub(r"[^\n]", " ", m[0]), source)
+    if "//" not in source and "/*" not in source:
+        return source
+    raw = bytearray(source.encode())
+    stack = [typescript_tree(bytes(raw), path)]
+    while stack:
+        node = stack.pop()
+        if node.type == "comment":
+            raw[node.start_byte:node.end_byte] = re.sub(rb"[^\n]", b" ", node.text)
+        else:
+            stack.extend(node.named_children)
+    return raw.decode()
+
+
+def source_terms(source: str, *, script_path: str = "") -> SourceTerms:
     """Find executable terms and relationships on physical source lines."""
+    if script_path:
+        source = _script_text(source, script_path)
     source = textwrap.dedent(source)
     runtime_strings, table_lines = [], set()
     terms = SourceTerms()

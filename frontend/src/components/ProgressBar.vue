@@ -7,8 +7,19 @@ const props = defineProps<{
   task: TaskProgressEvent | null
   history: TaskProgressEvent[]
   socketStatus: SocketStatus
+  tracking?: boolean
 }>()
 
+const progressSource = computed(() => {
+  const { socketStatus, task, tracking } = props
+  if (socketStatus === 'error') return '进度查询失败'
+  if (socketStatus === 'disconnected') return '连接已断开'
+  if (task?.queryStatus) return ''
+  if (tracking && (task?.status === 'pending' || task?.status === 'running')) return '轮询中'
+  if (socketStatus === 'connecting') return '连接中'
+  if (socketStatus === 'connected') return '已连接'
+  return ''
+})
 const percent = computed(() => props.task?.progress ?? 0)
 function statusLabel({ status, queryStatus }: TaskProgressEvent): string {
   if (queryStatus) return queryStatus === 'recovering' ? '查询恢复中' : '查询中断'
@@ -22,10 +33,12 @@ const failures = computed(() => props.task?.diagnostics?.filter((item) => ['fail
     <div class="progress-header app-panel-title" :data-task-id="task?.taskId">
       <div>
         <h3 class="section-title">任务进度</h3>
-        <p class="muted">连接：{{ socketStatus }} <span v-if="task" class="badge">{{ statusLabel(task) }}</span></p>
+        <p v-if="progressSource || task" class="muted" role="status">
+          {{ progressSource }} <span v-if="task" class="badge">{{ statusLabel(task) }}</span>
+        </p>
       </div>
       <strong v-if="task">{{ toPercent(percent) }}</strong>
-      <span v-else class="muted">暂无当前任务</span>
+      <span v-else-if="!progressSource" class="muted">暂无当前任务</span>
     </div>
 
     <ul v-if="failures.length" class="diagnostics">

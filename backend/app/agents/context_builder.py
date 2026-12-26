@@ -13,6 +13,12 @@ OMISSION_NOTICE = "# [上下文省略：预算或相关性筛选省略了部分�
 INCOMPLETE_NOTICE = "# [证据不足：目标符号超出预算，仅展示有定位的部分行，不能视为完整函数或完整业务证据。]"
 
 
+@dataclass
+class ContextStatus:
+    omitted: bool = False
+    incomplete: bool = False
+
+
 @dataclass(frozen=True)
 class Fragment:
     path: str
@@ -228,8 +234,32 @@ def _class_reads(node, scope, outer_scope):
     return dependencies, before_definitions
 
 
+def _script_fragments(path, module, lines, symbols, terms):
+    from app.parsing.vue_parser import typescript_context_ranges, vue_context_ranges
+
+    # 与函数共用预算和去重规则。优先保留命中提示词的事件及调用对应函数的顶层逻辑。
+    selected = {s.name for s in symbols if s.name.lower() in terms}
+    definitions = {(s.start_line, s.end_line) for s in symbols}
+    ranges = (vue_context_ranges(module.content) if path.lower().endswith(".vue")
+              else typescript_context_ranges(module.content, path))
+    for kind, start, end in ranges:
+        body = lines[start - 1:end]
+        text = "\n".join(body)
+        if kind == "statement" and (start, end) in definitions:
+            continue
+        score = sum(term in text.lower() for term in terms)
+        related = selected.intersection(re.findall(r"[A-Za-z_$][\w$]*", text))
+        if related:
+            score += len(terms)
+        event = kind == "event"
+        priority = 0 if score or related else 2 if event or re.match(r"\s*(?:on[A-Z]\w*|watch\w*)\s*\(", text) else 4
+        yield Fragment(path, "模板事件" if event else "顶层语句", start, body,
+                       (priority, -score, len(body), path, start))
+
+
 def _fragments(source_files, symbols, chunks, prompt):
     terms = {term.lower() for term in re.findall(r"[A-Za-z_][A-Za-z0-9_]{2,}|[\u4e00-\u9fff]{2,}", prompt or "")}
+    has_vue = any(f.relative_path.lower().endswith(".vue") for f in source_files)
     fragments, modules = [], {}
     symbols_by_file, chunks_by_file = defaultdict(list), defaultdict(list)
     for symbol in symbols:
@@ -250,11 +280,13 @@ def _fragments(source_files, symbols, chunks, prompt):
         if lines:
             modules[path] = lines
 
+        is_vue = path.lower().endswith(".vue")
+        is_script = is_vue or path.lower().endswith((".ts", ".tsx"))
         statements, definitions, scope_dependencies, scope_parents = [], {}, {}, {}
         class_nodes, class_bindings, definition_scopes = {}, {}, {}
         try:
-            tree = ast.parse(module.content) if module else None
-            root_scope = symtable.symtable(module.content, "<context>", "exec") if module else None
+            tree = ast.parse(module.content) if module and not is_script else None
+            root_scope = symtable.symtable(module.content, "<context>", "exec") if tree else None
             if tree is not None:
                 statements = [n for n in tree.body if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
                 for node in ast.walk(tree):
@@ -290,6 +322,9 @@ def _fragments(source_files, symbols, chunks, prompt):
         for symbol in file_symbols:
             name = symbol.qualified_name or symbol.name
             score = sum(term in f"{path} {name}".lower() for term in terms)
+            # 混合项目里，通用词 Vue、click 会命中大量片段，不能挤掉用户点名的前后端函数。
+            if has_vue and symbol.name.lower() in terms:
+                score += len(terms)
             chunk = chunks_by_range.get((name, symbol.start_line, symbol.end_line))
             body = lines[symbol.start_line - 1:symbol.end_line] if lines else tuple(
                 (chunk.content if chunk else symbol.signature or name).splitlines()
@@ -303,6 +338,8 @@ def _fragments(source_files, symbols, chunks, prompt):
                 True,
             )
             symbol_fragments.append(fragment)
+            if is_script and module:
+                continue
             definition = definitions.get((symbol.name, symbol.start_line))
             if definition is None:
                 dependencies = _names("\n".join(body))
@@ -330,6 +367,12 @@ def _fragments(source_files, symbols, chunks, prompt):
             references_by_fragment[fragment] = dependencies
 
         fragments.extend(symbol_fragments)
+        if is_script and module:
+            if is_vue or symbol_fragments:
+                fragments.extend(_script_fragments(path, module, lines, file_symbols, terms))
+            if not symbol_fragments:
+                fragments.append(Fragment(path, "模块", 1, lines, (4, 0, 0, path, 1)))
+            continue
         relevant = [f for f in symbol_fragments if f.priority[0] == 0] or symbol_fragments
         references = set().union(*(references_by_fragment[f] for f in relevant)) if relevant else set()
         selected_names = {f.label.removeprefix("符号: ").split(".")[-1] for f in relevant}
@@ -379,6 +422,82 @@ def _fragments(source_files, symbols, chunks, prompt):
     return sorted(fragments, key=lambda f: f.priority), modules
 
 
+def _business_seeds(fragments, prompt, limit):
+    """优先保留界面操作、脚本调用、后端实现，再由常规排序使用剩余预算。"""
+    prompt = prompt or ""
+    words = set(re.findall(r"[a-z_$][\w$]*", prompt.lower(), re.ASCII))
+    pairs = set(re.findall(r"(?=([\u4e00-\u9fff]{2}))", prompt))
+    pairs.difference_update({"中文", "业务", "流程", "程图", "一张"})
+    groups = defaultdict(list)
+    handlers = defaultdict(dict)
+    actions = set()
+    for f in fragments:
+        if f.label != "模板事件":
+            continue
+        body = "\n".join(f.lines)
+        matched = pairs.intersection(re.findall(r"(?=([\u4e00-\u9fff]{2}))", body))
+        direct = any(label in prompt for label in re.findall(r">([\u4e00-\u9fff]{2,})<", body))
+        # 从带中文标签的事件提取动作词，关联不同命名风格的实现。只用于排序。
+        for name in re.findall(r"""(?:@|v-on:)[\w.:-]+\s*=\s*["']\s*([\w$]+)""", body):
+            handlers[f.path][name] = max(handlers[f.path].get(name, 0), 2 + len(matched) + 3 * direct)
+            if matched:
+                actions.update(part.lower() for part in re.findall(r"[A-Z][a-z]+", name))
+    for f in fragments:
+        hook = f.label == "顶层语句" and f.priority[0] <= 2
+        if not (f.symbol or f.label == "模板事件" or hook):
+            continue
+        body = "\n".join(f.lines)
+        name = f.label.removeprefix("符号: ").split(".")[-1]
+        exact = name.lower() in words if f.symbol else bool(words.intersection(re.findall(r"[\w$]+", body.lower())))
+        matched = pairs.intersection(re.findall(r"(?=([\u4e00-\u9fff]{2}))", body))
+        public = not name.startswith("_") and not body.lstrip().startswith("class ")
+        score = len(matched) + handlers[f.path].get(name, 0)
+        if not f.symbol:
+            group = "hook" if hook else "event"
+        elif f.path.lower().endswith(".vue"):
+            group = "view"
+        elif f.path.lower().endswith((".ts", ".tsx")):
+            group = "script"
+        else:
+            group = "logic"
+            score += 3 * len(actions.intersection(name.lower().split("_")))
+        length = -len(f.lines) if group == "view" else min(len(f.lines), 80)
+        rank = (exact, score, f.priority[0] == 0, public, "await " in body, length)
+        groups[group].append((rank, name, f))
+
+    # 独立脚本不能挤占后端证据。先选主流程，再为它直接调用的函数留出一轮。
+    script_share = 0.09 if groups["script"] else 0
+    awaited, callees, selected = set(), defaultdict(set), set()
+    for group, share in (("event", 0.06), ("view", 0.26), ("script", script_share),
+                         ("logic", 0.57 - script_share), ("callee", 0.09), ("hook", 0.02)):
+        remaining = limit * share
+        if group == "script":
+            groups[group] = [((rank[0], name in awaited, -len(f.lines) if name in awaited else 0, rank), name, f)
+                             for rank, name, f in groups[group]]
+        for rank, name, f in sorted(groups[group], key=lambda row: row[0], reverse=True):
+            # 超长上游函数若在后半段调用已选实现，先保留调用及其后的结果处理。
+            # 原有补齐逻辑会继续尝试前段，并在预算不足时声明省略。
+            if group == "logic" and not rank[0] and selected and len(f.render()) > limit * 0.1:
+                link = next((i for i, line in enumerate(f.lines) if i and
+                             selected.intersection(re.findall(r"([\w$]+)\s*\(", line))), 0)
+                if link > max(12, len(f.lines) // 2):
+                    offset = link - 12
+                    f = Fragment(f.path, f.label, f.start + offset, f.lines[offset:], f.priority, True)
+            size = len(f.render()) + 12
+            if size <= remaining:
+                remaining -= size
+                if group == "view":
+                    awaited.update(re.findall(r"await\s+(?:[\w$]+\.)*([\w$]+)\s*\(", "\n".join(f.lines)))
+                if group == "logic":
+                    selected.add(name)
+                    for method in re.findall(r"([A-Za-z_]\w*)\s*\(", "\n".join(f.lines)):
+                        callees[method].add(f.path)
+                yield f
+            elif group == "logic" and name in callees:
+                priority = (f.path in callees[name], rank[3], rank)
+                groups["callee"].append((priority, name, f))
+
+
 def _uncovered(fragment, covered):
     run, start = [], fragment.start
     for offset, line in enumerate(fragment.lines):
@@ -395,7 +514,9 @@ def _uncovered(fragment, covered):
         yield Fragment(fragment.path, fragment.label, start, tuple(run), fragment.priority, fragment.symbol)
 
 
-def build_code_context(source_files, symbols, chunks, prompt: str, budget: int) -> str:
+def build_code_context(source_files, symbols, chunks, prompt: str, budget: int, *,
+                       references: dict[str, Fragment] | None = None,
+                       status: ContextStatus | None = None) -> str:
     """优先完整相关符号和模块语句；超长目标按完整行保留首尾并披露缺口。"""
     budget = max(0, budget)
     fragments, modules = _fragments(source_files, symbols, chunks, prompt)
@@ -407,13 +528,28 @@ def build_code_context(source_files, symbols, chunks, prompt: str, budget: int) 
     def add(fragment):
         nonlocal used
         text = fragment.render()
+        if references is not None:
+            ref = f"S{len(references) + 1}"
+            text = f"[{ref}] {text}"
         size = len(text) + (2 if blocks else 0)
         if used + size > limit:
             return False
+        # Only expose references to fragments actually sent, including truncated ranges.
+        if references is not None:
+            references[ref] = fragment
         blocks.append(text)
         used += size
         covered.setdefault(fragment.path, set()).update(range(fragment.start, fragment.start + len(fragment.lines)))
         return True
+
+    # Only business diagrams use numbered citations. Keep the original order
+    # for small scopes, structural diagrams and other consumers.
+    if references is not None and len(modules) > 1 and sum(
+        len(line) for lines in modules.values() for line in lines
+    ) > limit:
+        for candidate in _business_seeds(fragments, prompt, limit):
+            for part in _uncovered(candidate, covered.get(candidate.path, set())):
+                add(part)
 
     for candidate in fragments:
         for fragment in _uncovered(candidate, covered.get(candidate.path, set())):
@@ -451,7 +587,14 @@ def build_code_context(source_files, symbols, chunks, prompt: str, budget: int) 
     if incomplete:
         blocks.append(INCOMPLETE_NOTICE)
     text = "\n\n".join(blocks)
+    if status is not None:
+        status.omitted = omitted
+        status.incomplete = incomplete or not text or len(text) > budget
     if not text:
         text = "没有可用代码片段；证据不足，请勿推断业务关系。"
     # 极小预算只返回说明，不截断源码字符串。
-    return text if len(text) <= budget else "证据不足；上下文预算过小。"[:budget]
+    if len(text) > budget:
+        if references is not None:
+            references.clear()
+        return "证据不足；上下文预算过小。"[:budget]
+    return text

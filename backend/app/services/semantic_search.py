@@ -1,5 +1,6 @@
 """Versioned local code retrieval using lexical ranks and sparse concept vectors."""
 
+from bisect import bisect_right
 from collections import Counter, defaultdict
 import heapq
 import json
@@ -16,10 +17,10 @@ from app.models.source_file import SourceFile
 from app.models.symbol import Symbol
 from app.parsing.search_terms import CJK, GENERAL_TERMS, RUNTIME_COUNTS, concepts, keyword_terms, source_terms
 from app.services.index_service import has_current_index
-from app.services.function_scope import function_chunk_scope
+from app.services.function_scope import SCRIPT_EXTENSIONS, function_chunk_scope, scoped_script_content
 
 
-VECTOR_ALGORITHM = "code-concepts-v7"
+VECTOR_ALGORITHM = "code-concepts-v11"
 FUNCTION_TYPES = {"function", "method"}
 NON_RUNTIME_DIRS = {"doc", "docs", "test", "tests", "fixture", "fixtures", "vendor", "third_party", "locales"}
 WINDOW_LINES = 48
@@ -83,10 +84,10 @@ def _ranges_by_chunk(chunks: list[CodeChunk]) -> dict[int, list[tuple[int, int]]
     return ranges
 
 
-def _index_regions(chunk: CodeChunk, ranges: list[tuple[int, int]]) -> list[dict]:
+def _index_regions(chunk: CodeChunk, ranges: list[tuple[int, int]], *, script_path: str = "") -> list[dict]:
     if not ranges:
         return []
-    terms = source_terms(chunk.content)
+    terms = source_terms(chunk.content, script_path=script_path)
     symbol_terms = concepts(keyword_terms(chunk.symbol_name or ""))
     regions = []
     for start, end in ranges:
@@ -121,6 +122,63 @@ def _index_regions(chunk: CodeChunk, ranges: list[tuple[int, int]]) -> list[dict
     return regions
 
 
+def _script_spans(module, chunks, path):
+    """Partition original character offsets between modules and nested functions."""
+    from app.parsing.vue_parser import function_column_map, vue_runtime_ranges
+
+    source = module.content
+    starts = [0]
+    for line in source.split("\n")[:-1]:
+        starts.append(starts[-1] + len(line) + 1)
+    ranges = list(vue_runtime_ranges(source, starts)) if path.lower().endswith(".vue") else [(0, len(source))]
+    intervals = [(lo, hi, module.id) for lo, hi in ranges]
+    bounds = function_column_map(source, path)
+    for chunk in chunks:
+        if chunk.chunk_type not in FUNCTION_TYPES:
+            continue
+        first, last = chunk.start_line, chunk.end_line
+        columns = bounds.get((chunk.symbol_name, first, last))
+        if columns and 1 <= first <= last <= len(starts):
+            left = starts[first - 1] + columns[0]
+            right = starts[last - 1] + columns[1]
+            intervals.append((left, right, chunk.id))
+
+    # Syntax tree spans are nested or disjoint. Emit the parent's prefix and
+    # resume after the child, even if all three spans share a physical line.
+    owned = defaultdict(list)
+    stack = []
+    for left, right, key in sorted(intervals, key=lambda t: (t[0], -t[1])):
+        while stack and stack[-1][1] <= left:
+            start, end, owner = stack.pop()
+            owned[owner].append((start, end))
+        if stack:
+            start, end, owner = stack[-1]
+            owned[owner].append((start, left))
+            stack[-1] = (right, end, owner)
+        stack.append((left, right, key))
+    for start, end, owner in stack:
+        owned[owner].append((start, end))
+    return starts, owned
+
+
+def _script_regions(chunk, source, starts, spans, path):
+    """Keep snippets contiguous. Never splice separated pieces into a synthetic line."""
+    regions = []
+    for lo, hi in spans:
+        while lo < hi and source[lo] == "\n":
+            lo += 1
+        while hi > lo and source[hi - 1] == "\n":
+            hi -= 1
+        if hi <= lo or not source[lo:hi].strip(" \t;,"):
+            continue
+        first, last = bisect_right(starts, lo), bisect_right(starts, hi - 1)
+        part = CodeChunk(start_line=first, end_line=last, symbol_name=chunk.symbol_name, content=source[lo:hi])
+        for region in _index_regions(part, [(first, last)], script_path=path):
+            region["slice"] = first, lo - starts[first - 1], last, hi - starts[last - 1]
+            regions.append(region)
+    return regions
+
+
 def build_semantic_index(db: Session, project: Project) -> int:
     """Upgrade missing/stale cache rows under the caller's source transaction."""
     if not has_current_index(project):
@@ -130,14 +188,26 @@ def build_semantic_index(db: Session, project: Project) -> int:
     for chunk in db.scalars(select(CodeChunk).where(CodeChunk.project_id == project.id)):
         by_file[chunk.file_id].append(chunk)
     built = 0
-    for chunks in by_file.values():
+    scripts = dict(db.execute(select(SourceFile.id, SourceFile.relative_path).where(
+        SourceFile.project_id == project.id, SourceFile.language.in_(("vue", "typescript")),
+    )).all())
+    for file_id, chunks in by_file.items():
         stale = [chunk for chunk in chunks if _cached_regions(chunk, revision) is None]
         if not stale:
             continue
-        ranges = _ranges_by_chunk(chunks)
+        module = next((c for c in chunks if c.chunk_type == "module"), None)
+        script = file_id in scripts and module is not None
+        if script:
+            starts, spans = _script_spans(module, chunks, scripts[file_id])
+        else:
+            ranges = _ranges_by_chunk(chunks)
         for chunk in stale:
+            if script:
+                regions = _script_regions(chunk, module.content, starts, spans[chunk.id], scripts[file_id])
+            else:
+                regions = _index_regions(chunk, ranges[chunk.id])
             chunk.semantic_vector = json.dumps({
-                "algorithm": VECTOR_ALGORITHM, "regions": _index_regions(chunk, ranges[chunk.id]),
+                "algorithm": VECTOR_ALGORITHM, "regions": regions,
             }, separators=(",", ":"), ensure_ascii=False)
             chunk.index_revision = revision
             built += 1
@@ -192,6 +262,12 @@ def _ranked_candidates(
     )
     if function is not None:
         query_chunks = query_chunks.where(*function_chunk_scope(function))
+        if function.file.relative_path.lower().endswith(SCRIPT_EXTENSIONS):
+            query_chunks = query_chunks.where(
+                CodeChunk.chunk_type == function.kind,
+                CodeChunk.symbol_name == (function.qualified_name or function.name),
+                CodeChunk.start_line == function.start_line, CodeChunk.end_line == function.end_line,
+            )
     chunks = db.execute(query_chunks)
     explicit_path = question.replace("\\", "/").casefold()
     all_matches, ranked = set(), []
@@ -201,7 +277,17 @@ def _ranked_candidates(
             continue
         symbol_affinity = concepts(keyword_terms(chunk.symbol_name or ""))
         path_affinity = concepts(keyword_terms(path))
-        regions = _cached_regions(chunk, revision) or []
+        if function is not None and path.lower().endswith(SCRIPT_EXTENSIONS):
+            # Line-based cached regions can belong to a sibling on the same line.
+            # Re-rank only the selected columns, without changing the stored chunk.
+            content = scoped_script_content(db, function, path, chunk.content)
+            if not content:
+                continue
+            chunk = CodeChunk(file_id=chunk.file_id, symbol_name=chunk.symbol_name, chunk_type=chunk.chunk_type,
+                              start_line=chunk.start_line, end_line=chunk.end_line, content=content)
+            regions = _index_regions(chunk, [(chunk.start_line, chunk.end_line)], script_path=path)
+        else:
+            regions = _cached_regions(chunk, revision) or []
         scope_terms = set().union(*(region["vector"] for region in regions))
         for region in regions:
             vector = region["vector"]
@@ -245,6 +331,16 @@ def _hit(row: dict, revision: str, score: float, sources: list[str]) -> dict:
     chunk, path, region = row["chunk"], row["path"], row["region"]
     start, end = region["start"], region["end"]
     lines = chunk.content.split("\n")
+    partial = []
+    if "slice" in region:
+        first, left, last, right = region["slice"]
+        for number in sorted({first, last}):
+            if start <= number <= end:
+                index = number - chunk.start_line
+                raw = lines[index]
+                lines[index] = raw[left if number == first else 0:right if number == last else None]
+                if lines[index] != raw:
+                    partial.append(number)
     query = row["query"]
     line_matches = [
         (line, query.keys() & concepts(set(words)))
@@ -261,6 +357,7 @@ def _hit(row: dict, revision: str, score: float, sources: list[str]) -> dict:
         "file": path, "start_line": start, "end_line": end, "symbol": chunk.symbol_name,
         "kind": chunk.chunk_type, "symbol_start_line": chunk.start_line, "symbol_end_line": chunk.end_line,
         "content": "\n".join(lines[start - chunk.start_line:end - chunk.start_line + 1]),
+        **({"partial_lines": partial} if partial else {}),
         "revision": revision, "score": round(score, 4), "sources": sources,
         "_anchor_line": min((item for item in line_matches if item[1]), key=anchor_priority)[0],
     }
@@ -309,7 +406,12 @@ def _select_windows(rows: list[dict], links: dict, limit: int) -> list[dict]:
             row = item["row"]
             scope = _scope(row)
             repeats = scopes[scope]
-            linked = any(_calls(row, prior["row"], links) or _calls(prior["row"], row, links) for prior in selected)
+            # Cross-file calls help break ties, but should not crowd out the
+            # caller's local control flow when a package root is resolved.
+            linked_files = {
+                _scope(prior["row"])[0] for prior in selected
+                if _calls(row, prior["row"], links) or _calls(prior["row"], row, links)
+            }
             definitions = unresolved[scope].intersection(row["region"]["writes"])
             supplies_value = any(
                 (concepts(keyword_terms(name)) - GENERAL_TERMS) & row["query"].keys()
@@ -317,7 +419,7 @@ def _select_windows(rows: list[dict], links: dict, limit: int) -> list[dict]:
             )
             extra = math.fsum(row["query"][term] for term in row["matches"] - covered)
             novelty = extra / math.fsum(row["query"].values())
-            related = (0.20 if extra else 0.02) if linked and not repeats else 0
+            related = (0.20 if extra and scope[0] in linked_files else 0.02) if linked_files and not repeats else 0
             score = (item["score"] + related + (0.56 if supplies_value else 0)
                      + 0.15 * novelty - 0.035 * repeats)
             return -score, _position(row)
@@ -346,7 +448,7 @@ def search_code(
     for source in ("keyword", "semantic"):
         results = sorted((row for row in ranked if row[source] > 0), key=lambda row: (-row[source], _position(row)))
         for rank, row in enumerate(results, 1):
-            key = (project.last_index_version, *_position(row)[:3])
+            key = (project.last_index_version, *_position(row))
             item = merged.setdefault(key, {"row": row, "rank": 0.0, "sources": []})
             if source not in item["sources"]:
                 item["rank"] += 6 / (5 + rank)

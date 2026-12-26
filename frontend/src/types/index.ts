@@ -109,6 +109,14 @@ export interface CallSite {
 }
 
 export interface DiagramNodeSource {
+  sourceLocations?: DiagramNodeSource[]
+  locationLabel?: string
+  referenceLine?: number
+  referenceKind?: 'retained_default' | 'branch_guard' | 'reviewed'
+  alsoCited?: boolean
+  evidenceRole?: 'condition' | 'secondary_check' | 'notice' | 'declaration' | 'precondition'
+  guardLine?: number
+  evidenceNodes?: string[]
   callSites?: Record<string, CallSite[]>
   objectLabel?: string | null
   structureFrom?: string[]

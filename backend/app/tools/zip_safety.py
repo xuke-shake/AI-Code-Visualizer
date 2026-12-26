@@ -13,7 +13,7 @@ from app.core.config import get_settings
 from app.core.exceptions import AppException
 
 ALLOWED_EXTENSIONS = {
-    ".py", ".js", ".jsx", ".ts", ".tsx", ".java", ".go", ".md", ".json", ".yaml", ".yml", ".toml", ".txt"
+    ".py", ".js", ".jsx", ".ts", ".tsx", ".vue", ".java", ".go", ".md", ".json", ".yaml", ".yml", ".toml", ".txt"
 }
 IGNORED_PARTS = {".git", "node_modules", "dist", "build", "__pycache__", ".venv", "venv"}
 UPLOAD_READ_CHUNK_SIZE = 1024 * 1024

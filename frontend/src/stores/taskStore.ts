@@ -18,11 +18,13 @@ export const useTaskStore = defineStore('task', () => {
 
   function connect(projectId: string): void {
     disconnect()
+    if (currentTask.value?.projectId !== projectId) currentTask.value = null
+    taskHistory.value = taskHistory.value.filter(task => task.projectId === projectId)
     activeProjectId = projectId
     const revision = connectionRevision
-    socketStatus.value = 'connecting'
-
+    // 真实任务按任务 ID 查询，仅模拟环境订阅推送。
     if (ENABLE_MOCK) {
+      socketStatus.value = 'connecting'
       unsubscribe = createTaskStream(
         projectId,
         (payload) => {
@@ -35,12 +37,7 @@ export const useTaskStore = defineStore('task', () => {
           socketStatus.value = status as SocketStatus
         },
       )
-      return
     }
-
-    // 真实任务通过各自的任务编号查询。事件接口只提供一次快照。
-    socketStatus.value = 'disconnected'
-    unsubscribe = null
   }
 
   function disconnect(): void {
@@ -50,11 +47,23 @@ export const useTaskStore = defineStore('task', () => {
     activeProjectId = null
     unsubscribe?.()
     unsubscribe = null
-    socketStatus.value = 'disconnected'
+    socketStatus.value = 'idle'
   }
 
   function storeProgress(event: TaskProgressEvent, showCurrent = true): void {
-    if (showCurrent) currentTask.value = event
+    const previous = taskHistory.value.find(item => item.taskId === event.taskId && item.projectId === event.projectId)
+    if (previous) {
+      const finished = previous.status === 'success' || previous.status === 'error'
+      const ongoing = event.status === 'running' || event.status === 'pending'
+      if ((finished && event.status !== previous.status)
+        || (ongoing && (event.progress < previous.progress || (previous.status === 'running' && event.status === 'pending')))) return
+    }
+    if (showCurrent) {
+      // 轮询事件也会切换当前任务。更旧的快照只能补入历史。
+      if (event.taskId !== currentTask.value?.taskId) currentSnapshotSequence = ++snapshotSequence
+      currentTask.value = event
+      if (!ENABLE_MOCK) socketStatus.value = 'idle'
+    }
     taskHistory.value = [event, ...taskHistory.value.filter((item) =>
       item.projectId !== event.projectId || item.taskId !== event.taskId,
     )].slice(0, 12)
@@ -65,6 +74,8 @@ export const useTaskStore = defineStore('task', () => {
     progress: number, message: string, diagnostics: TaskProgressEvent['diagnostics'] = [], showCurrent = true,
   ): void {
     if (activeProjectId !== projectId) return
+    // 新轮询已经确认同一任务的状态，之前发出的详情查询不能再覆盖它。
+    taskRequests.delete(taskId)
     const normalized: TaskProgressEvent = {
       projectId,
       taskId: String(taskId),
@@ -81,7 +92,7 @@ export const useTaskStore = defineStore('task', () => {
   function setQueryStatus(projectId: string, taskId: number, queryStatus: TaskQueryStatus, showCurrent: boolean): void {
     if (activeProjectId !== projectId) return
     const task = taskHistory.value.find((item) => item.projectId === projectId && item.taskId === String(taskId))
-    if (task) storeProgress({ ...task, queryStatus }, showCurrent)
+    if (task && task.status !== 'success' && task.status !== 'error') storeProgress({ ...task, queryStatus }, showCurrent)
   }
 
   async function loadTask(
@@ -100,7 +111,12 @@ export const useTaskStore = defineStore('task', () => {
       if (!isLatestForTask() || projectId !== task.project_id.toString() || task.id !== taskId) return
       record(projectId, task.id, type, task.status, task.progress, task.message || '', task.result_json?.diagnostics, showCurrent())
     } catch {
-      if (isLatestForTask() && showCurrent()) socketStatus.value = 'error'
+      if (isLatestForTask() && showCurrent()) {
+        const known = currentTask.value
+        const confirmed = known?.taskId === String(taskId) && known.projectId === projectId
+          && (known.status === 'success' || known.status === 'error')
+        if (!confirmed) socketStatus.value = 'error'
+      }
     } finally {
       if (isLatestForTask()) taskRequests.delete(taskId)
     }
@@ -110,7 +126,6 @@ export const useTaskStore = defineStore('task', () => {
     disconnect()
     currentTask.value = null
     taskHistory.value = []
-    socketStatus.value = 'idle'
   }
 
   return {

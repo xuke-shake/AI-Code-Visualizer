@@ -23,6 +23,37 @@ def create_flow(client, headers, demo_zip):
     return project_url, diagram_url, client.get(diagram_url, headers=headers).json()["data"]
 
 
+def test_rename_preserves_generation_metadata_and_history(client, auth_header, demo_zip, monkeypatch):
+    project, url, fallback = create_flow(client, auth_header, demo_zip)
+    assert fallback["generation_mode"] == "structural_fallback"
+    settings = get_settings()
+    monkeypatch.setattr(settings, "llm_enabled", "model")
+    monkeypatch.setattr(settings, "llm_api_key", "fixed-response-test")
+    monkeypatch.setattr(AgentOrchestrator, "_try_llm_mermaid",
+                        lambda self, *, baseline_mermaid, **kwargs: (baseline_mermaid, None))
+    model_project, model_url, business = create_flow(client, auth_header, demo_zip)
+    assert business["generation_mode"] == "business" and business["quality_status"] == "unverified"
+    for base, endpoint, diagram in [(project, url, fallback), (model_project, model_url, business)]:
+        versions = f"{base}/diagrams/{diagram['id']}/versions"
+        rename = {"title": "新标题", "base_version": 1}
+        saved = client.patch(endpoint, headers=auth_header, json=rename).json()["data"]
+        assert saved["title"] == "新标题" and saved["version"] == 2
+        assert client.patch(endpoint, headers=auth_header, json=rename).status_code == 409
+        assert client.get(versions + "/1", headers=auth_header).json()["data"]["title"] == diagram["title"]
+        historical = client.get(versions + "/2", headers=auth_header).json()["data"]
+        for key in ("generation_mode", "quality_status", "generation_reason", "analysis_scope",
+                    "original_generation_mode", "code_version", "node_mapping_json", "mermaid_code"):
+            assert historical[key] == saved[key] == diagram[key]
+        edited = client.patch(endpoint, headers=auth_header, json={
+            "base_version": 2, "title": "修改内容", "mermaid_code": "flowchart TD\nA-->B",
+        }).json()["data"]
+        assert edited["generation_mode"] == "edited"
+        renamed = client.patch(endpoint, headers=auth_header, json={
+            "base_version": 3, "title": "再次改名",
+        }).json()["data"]
+        assert renamed["generation_mode"] == "edited"
+
+
 def test_preview_save_and_history_use_same_object_and_edge_evidence(client, auth_header, demo_zip):
     project_url, diagram_url, v1 = create_flow(client, auth_header, demo_zip)
     main_id = re.search(r'(Sym_\w+)\["function: main"\]', v1["mermaid_code"])[1]
@@ -80,6 +111,70 @@ def test_model_reusing_id_with_new_meaning_cannot_inherit_source(client, auth_he
 
 
 
+
+def test_business_node_uses_only_the_selected_indexed_vue_excerpt(client, auth_header, demo_zip, monkeypatch):
+    from zipfile import ZipFile
+    from app.agents.llm_provider import LLMProvider
+
+    vue = """<template><button>提交</button></template>
+<script setup lang="ts">
+async function submitOrder() {
+  await createOrder()
+  trackSuccess()
+  trackSuccess()
+}
+</script>"""
+    with ZipFile(demo_zip["path"], "a") as archive:
+        archive.writestr("src/Checkout.vue", vue)
+    project, _, _ = create_flow(client, auth_header, demo_zip)
+    monkeypatch.setattr(get_settings(), "llm_enabled", "model")
+    monkeypatch.setattr(get_settings(), "llm_api_key", "local-only")
+    prompts = []
+
+    def reply(self, system_prompt, user_prompt):
+        prompts.append(user_prompt)
+        ref = re.search(r"\[(S\d+)\] --- 文件路径: src/Checkout.vue .*符号: submitOrder", user_prompt)[1]
+        return f"""flowchart TD
+A["提交订单"]
+B{{"提交成功？"}}
+C["提交订单"]
+D["引用不唯一"]
+E["重复标注"]
+A --> B
+B -->|是| C
+%% source A {ref} | await createOrder()
+%% source B S99999 | await createOrder()
+%% source C {ref} | return greet(name)
+%% source D {ref} | trackSuccess()
+%% source E {ref} | await createOrder()
+%% source E {ref} | await createOrder()"""
+
+    monkeypatch.setattr(LLMProvider, "chat", reply)
+    result = client.post(project + "/analysis", headers=auth_header, json={
+        "prompt": "画 submitOrder 的中文业务流程图，要求源码定位",
+        "parameters": {"selectedPaths": ["src/Checkout.vue"]},
+    }).json()["data"]
+    assert "return greet(name)" not in prompts[0]
+    url = f"/api/diagrams/{result['diagram_id']}"
+    diagram = client.get(url, headers=auth_header).json()["data"]
+    assert diagram["generation_mode"] == "business" and diagram["quality_status"] == "unverified"
+    assert "%% source" not in diagram["mermaid_code"]
+    mapping = diagram["node_mapping_json"]
+    node = mapping["A"]
+    assert node["object_label"] == "提交订单" and node["node_id"] == "A"
+    assert node["symbol_id"] and node["file_path"] == "src/Checkout.vue"
+    assert node["code_version"] == diagram["code_version"]
+    assert node["start_line"] <= node["reference_line"] == 4 <= node["end_line"]
+    assert node["code"] == "\n".join(vue.splitlines()[node["start_line"] - 1:node["end_line"]])
+    assert "calls_from" not in node and "structure_from" not in node
+    for key in "BCDE":
+        assert mapping[key]["unresolved"] and not mapping[key]["file_path"]
+    edited = diagram["mermaid_code"].replace("提交订单", "退款", 1) + "\n%% source A S1 | await createOrder()"
+    current = client.post(url + "/preview-mapping", headers=auth_header,
+                          json={"mermaid_code": edited, "base_version": 1}).json()["data"]
+    assert not (current or {}).get("A")
+    history = client.get(f"{project}/diagrams/{diagram['id']}/versions/1", headers=auth_header)
+    assert history.json()["data"]["node_mapping_json"]["A"] == node
 
 def test_source_ranges_preserve_blanks_gaps_and_slice_containing_chunk():
     orchestrator = AgentOrchestrator()

@@ -8,7 +8,7 @@ import traeBadgePlugin from 'vite-plugin-trae-solo-badge'
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
-  const devBackendUrl = (env.VITE_DEV_BACKEND_URL || 'http://127.0.0.1:8001').replace(/\/$/, '')
+  const devBackendUrl = (env.VITE_DEV_BACKEND_URL || 'http://127.0.0.1:8000').replace(/\/$/, '')
   return {
   build: {
     sourcemap: 'hidden',

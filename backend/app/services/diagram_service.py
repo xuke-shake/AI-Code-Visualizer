@@ -1,4 +1,5 @@
 from datetime import datetime, timezone, timedelta
+from functools import cache
 from secrets import token_urlsafe
 from sqlalchemy import exists, func, select, update
 from sqlalchemy.orm import Session
@@ -9,6 +10,11 @@ from app.agents.orchestrator import (
     SourceFileContext,
     SymbolContext,
 )
+from app.agents.source_matches import executable_lines
+from app.agents.branch_sources import reconcile_branches
+from app.models.source_snapshot import SourceSnapshot
+from app.parsing.source_lines import normalize_newlines
+from app.tools.hash_utils import sha256_text
 from app.core.exceptions import BadRequestException, ConflictException, ForbiddenException, NotFoundException, AppException
 from app.models.agent_run import AgentRun
 from app.models.analysis_task import AnalysisTask
@@ -24,11 +30,108 @@ from app.services.index_service import has_current_index
 from app.services.function_scope import get_indexed_function
 from app.services.legacy_diagram_evidence import recover_legacy_mapping
 from app.schemas.diagram import AnalysisCreate, DiagramUpdate
-from app.tools.diagram_evidence import retain_evidence
+from app.tools.diagram_evidence import pack_locations, read_graph, retain_evidence, source_locations
 from app.services.export_calls import verified_mapping
 from app.tools.mermaid_validator import validate_mermaid
 from app.services.task_source import same_source
 from app.tasks.common import TaskStopped, check_deadline, finish_success, set_stage, sqlite_lock_budget, update_task
+
+
+def _source_window(content, path, function):
+    """Reproduce the range and boundary columns used to build a function-only prompt."""
+    lines = content.split("\n")
+    if not function:
+        return 1, lines
+    first, last = function.get("start_line"), function.get("end_line")
+    if path.lower().endswith((".vue", ".ts", ".tsx")):
+        from app.parsing import script_symbols
+        from app.parsing.vue_parser import function_columns
+
+        name = function.get("qualified_name") or function.get("name")
+        if first is None or last is None:
+            # A selection by qualified name stores no line numbers.
+            try:
+                language = "vue" if path.lower().endswith(".vue") else "typescript"
+                matches = [s for s in script_symbols(language, path, content) if name in (s.name, s.qualified_name)]
+            except SyntaxError:
+                return 1, []
+            if len(matches) != 1:
+                return 1, []
+            first, last = matches[0].start_line, matches[0].end_line
+        columns = function_columns(content, path, name, first, last)
+        if not columns:
+            return 1, []
+        lines[last - 1] = lines[last - 1][:columns[1]]
+        lines[first - 1] = lines[first - 1][columns[0]:]
+    if first is not None and last is not None:
+        return first, lines[first - 1:last]
+    return 1, lines
+
+
+def scope_warning(reason):
+    """Carry only known limits, never arbitrary provider text, across edits and exports."""
+    warning = ""
+    if isinstance(reason, str):
+        if "省略部分源码" in reason:
+            warning += "模型上下文已省略部分源码。"
+        if "目标代码证据不足" in reason:
+            warning += "目标代码证据不足，请结合完整源码核对。"
+    return warning
+
+
+def _verified_locations(code, mapping, revision, scope, load):
+    """Apply the same revision and range checks before and after a node loses secondary sites."""
+    def cited(v):
+        return isinstance(v, dict) and ("source_locations" in v or "reference_line" in v)
+
+    if not mapping or not any(map(cited, mapping.values())):
+        return mapping
+    graph = read_graph(code)
+    signatures = graph.object_signatures() if graph else {}
+    function = scope.get("function") or {}
+    paths = set(scope.get("paths") or ())
+    windows = {}
+    result = dict(mapping)
+    for key, item in mapping.items():
+        if not cited(item):
+            continue
+        if item.get("unresolved"):
+            result[key] = {k: v for k, v in item.items() if k != "source_locations"}
+            continue
+        verified = []
+        for loc in source_locations(item):
+            path = loc.get("file_path")
+            start, ref, end = (loc.get(k) for k in ("start_line", "reference_line", "end_line"))
+            snippet = loc.get("code")
+            if (not isinstance(path, str) or not path or not revision or loc.get("code_version") != revision
+                    or not all(type(i) is int for i in (start, ref, end)) or not 1 <= start <= ref <= end
+                    or not isinstance(snippet, str) or snippet.count("\n") != end - start
+                    or not snippet.split("\n")[ref - start].strip() or not loc.get("file_hash")
+                    or loc.get("node_id") != key or type(loc.get("file_id")) is not int
+                    or key not in signatures or signatures[key][0] != loc.get("object_label")
+                    or (paths and path not in paths) or (function and function.get("path") != path)):
+                continue
+            # Older versions may have only inline evidence. Never substitute a newer source file.
+            snapshot = load(path)
+            if snapshot:
+                digest, text = snapshot
+                if digest != loc.get("file_hash"):
+                    continue
+                if path not in windows:
+                    windows[path] = _source_window(text, path, function)
+                first, lines = windows[path]
+                if (not first <= start <= end < first + len(lines)
+                        or "\n".join(lines[start - first:end - first + 1]) != loc.get("code")):
+                    continue
+            # A secondary reference cannot introduce structural edges on promotion.
+            if (path, loc.get("reference_line")) != (item.get("file_path"), item.get("reference_line")):
+                loc = {k: v for k, v in loc.items() if k not in ("calls_from", "structure_from")}
+            verified.append(loc)
+        if verified:
+            result[key] = pack_locations(verified)
+        else:
+            result.pop(key)
+    return result
 
 
 class DiagramService:
@@ -128,14 +231,37 @@ class DiagramService:
             **metadata,
             "generation_mode": "edited",
             "quality_status": None,
-            "reason": "手工编辑",
+            "reason": ("手工编辑。" + limits) if (limits := scope_warning(metadata.get("reason"))) else "手工编辑",
         }
 
     def serialize_diagram(self, diagram: Diagram, snapshot: DiagramVersion | None = None) -> dict:
         version = snapshot or self.db.get(DiagramVersion, (diagram.id, diagram.version)) or diagram
         mapping = self._snapshot_mapping(diagram, version)
         code_version, metadata = self._version_metadata(diagram, version, mapping)
+
+        @cache
+        def load_file(path):
+            source = self.db.get(SourceSnapshot, (diagram.project_id, code_version, path))
+            if source:
+                return sha256_text(source.content), normalize_newlines(source.content)
+            return None
+
+        mapping = _verified_locations(
+            version.mermaid_code, mapping, code_version, metadata.get("analysis_scope") or {}, load_file,
+        )
         mapping = verified_mapping(version.mermaid_code, mapping, code_version)
+        if code_version and mapping and metadata.get("generation_mode") == "business":
+            # Historical diagrams keep the original text, index and version.
+            # No fallback to a newer upload when the old snapshot is unavailable.
+            def load_snapshot(item):
+                if item.get("code_version") != code_version:
+                    return None
+                snapshot_file = load_file(item["file_path"])
+                if snapshot_file and snapshot_file[0] == item.get("file_hash"):
+                    return snapshot_file[1]
+                return None
+
+            mapping = reconcile_branches(version.mermaid_code, mapping, load_snapshot)
         return {
             "id": diagram.id,
             "project_id": diagram.project_id,
@@ -243,6 +369,8 @@ class DiagramService:
             "paths": [source_file.relative_path for source_file in source_files],
         }
         target = (payload.parameters or {}).get("selectedFunction")
+        function_mask = ()
+        selected_content = None
         if selected_symbol is not None or target:
             files_by_id = {item.id: item for item in source_files}
             if selected_symbol is None:
@@ -270,13 +398,41 @@ class DiagramService:
                 scope["function"].update(id=symbol.id, start_line=symbol.start_line, end_line=symbol.end_line)
             source_files = [source_file]
             symbols = [symbol]
+            # Parse the same revision before narrowing the prompt. A Vue function
+            # on its own has no script tag, and comments can span multiple lines.
+            module = next((c for c in chunks if c.file_id == symbol.file_id and c.chunk_type == "module"), None)
+            if source_file.language in {"vue", "typescript"}:
+                from app.parsing.vue_parser import function_columns
+                columns = module and function_columns(
+                    module.content, source_file.relative_path, symbol.qualified_name or symbol.name,
+                    symbol.start_line, symbol.end_line,
+                )
+                if not columns:
+                    raise ConflictException("无法确认所选函数的源码边界，请重新解析")
+                start_col, end_col = columns
+                lines = module.content.split("\n")[symbol.start_line - 1:symbol.end_line]
+                lines[-1] = lines[-1][:end_col]
+                lines[0] = lines[0][start_col:]
+                selected_content = "\n".join(lines)
+            if payload.diagram_type == "flowchart" and module and symbol.start_line and symbol.end_line:
+                first = symbol.start_line - 1
+                rows = executable_lines(source_file.language, module.content, source_file.relative_path)[first:symbol.end_line]
+                if selected_content is not None:
+                    # Parse in the original module, even for methods which are not
+                    # valid standalone statements. Byte masks use UTF-8 offsets.
+                    original = module.content.split("\n")
+                    rows[-1] = rows[-1][:len(original[symbol.end_line - 1][:end_col].encode())]
+                    rows[0] = rows[0][len(original[first][:start_col].encode()):]
+                function_mask = (b"",) * first + tuple(rows)
             chunks = [
                 chunk for chunk in chunks if chunk.file_id == symbol.file_id
                 and chunk.chunk_type == symbol.kind
                 and chunk.start_line == symbol.start_line and chunk.end_line == symbol.end_line
+                and chunk.symbol_name == (symbol.qualified_name or symbol.name)
             ]
         metadata = {"analysis_scope": scope, "code_version": source_revision if source_files else None}
         snapshot = AnalysisContextSnapshot(
+            function_mask=function_mask,
             source_files=tuple(
                 SourceFileContext(
                     id=item.id,
@@ -284,6 +440,7 @@ class DiagramService:
                     language=item.language,
                     line_count=item.line_count,
                     file_hash=item.file_hash,
+                    line_endings=(item.control_flow or {}).get("line_endings"),
                 )
                 for item in source_files
             ),
@@ -308,7 +465,7 @@ class DiagramService:
                     symbol_name=item.symbol_name,
                     start_line=item.start_line,
                     end_line=item.end_line,
-                    content=item.content,
+                    content=selected_content if selected_content is not None else item.content,
                 )
                 for item in chunks
             ),
@@ -468,19 +625,25 @@ class DiagramService:
         if not result.valid:
             raise BadRequestException("Mermaid语法错误: " + "; ".join(result.errors))
         retained = retain_evidence(diagram.mermaid_code, code, self.serialize_diagram(diagram)["node_mapping_json"])
-        file_ids = {item["file_id"] for item in retained.values() if item.get("file_id") is not None}
+        file_ids = {loc["file_id"] for item in retained.values() for loc in source_locations(item)
+                    if loc.get("file_id") is not None}
         indexed = self.db.execute(
             select(SourceFile.id, SourceFile.relative_path, SourceFile.file_hash)
             .where(SourceFile.project_id == diagram.project_id, SourceFile.id.in_(file_ids))
         ).all() if file_ids else []
         files = {file_id: (path, digest) for file_id, path, digest in indexed}
         for node_id, item in list(retained.items()):
-            if not item.get("unresolved") and (
-                not item.get("file_hash")
-                or not item.get("code_version")
-                or files.get(item.get("file_id")) != (item["file_path"], item["file_hash"])
-            ):
+            if item.get("unresolved"):
+                continue
+            live = [
+                loc for loc in source_locations(item)
+                if loc.get("file_hash") and loc.get("code_version")
+                and files.get(loc.get("file_id")) == (loc["file_path"], loc["file_hash"])
+            ]
+            if not live:
                 del retained[node_id]
+            elif "source_locations" in item:
+                retained[node_id] = pack_locations(live)
         for item in retained.values():
             if "calls_from" in item:
                 item["calls_from"] = {k: v for k, v in item["calls_from"].items() if k in retained}
@@ -528,7 +691,8 @@ class DiagramService:
         self.db.add(DiagramVersion(
             diagram_id=diagram_id, version=next_version, title=title,
             mermaid_code=code, node_mapping_json=mapping,
-            code_version=code_version, generation_json=self._edited_metadata(metadata),
+            code_version=code_version,
+            generation_json=self._edited_metadata(metadata) if code != diagram.mermaid_code else metadata,
         ))
         try:
             self.db.commit()

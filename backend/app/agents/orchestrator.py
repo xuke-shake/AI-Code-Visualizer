@@ -6,13 +6,76 @@ import time
 
 from sqlalchemy.orm import Session
 
+from app.agents.context_builder import ContextStatus, Fragment, build_code_context
+from app.agents.branch_sources import reconcile_branches
 from app.agents.llm_provider import ModelTimeoutError
+from app.agents.source_matches import executable_lines, matching_offsets
 from app.models.code_chunk import CodeChunk
+from app.parsing.vue_parser import function_column_map
 from app.models.source_file import SourceFile
 from app.models.symbol import Symbol
 from app.core.config import Settings, get_settings
-from app.tools.diagram_evidence import source_problem, normalize_decision_quotes, bind_rule_evidence, read_graph, retain_evidence
+from app.tools.diagram_evidence import (
+    bind_rule_evidence, normalize_decision_quotes, read_graph, retain_evidence, source_problem, split_source_notes,
+    SourceNotes, pack_locations, source_locations,
+)
 from app.tools.mermaid_validator import validate_mermaid
+
+def _requested_structure(prompt: str) -> tuple[bool, bool]:
+    """只对明确要求的调用图或结构图启用结构约束，忽略否定要求。"""
+    negative = re.compile(
+        r"(?:不(?:要|再|需要|能|允许|应|想|用|必|得|是|含|包含|包括|画|绘|生成|展示|显示|输出|返回|回退|使用|做|给)"
+        r"|别|无需|避免|禁止|拒绝|而非|请勿|\b(?:no|not|without|avoid|don't)\b)"
+        r"(?!省略|忽略|遗漏|跳过|漏掉)", re.I,
+    )
+    calls = structure = False
+    business = re.search(r"流程图|业务流程|业务图|业务步骤", prompt or "")
+    if business:
+        # 逗号可以分隔失败条件和处理动作，不应把后半句误当成绘图指令。
+        prompt = re.sub(r"(失败|不可用|超时|未通过|异常|无效|出错)(时|后)?[，,]\s*(?=系统|自动|页面|工作台|则|改用|改为|显示|展示|返回|提供|沿用|就|应|给用户|向用户|默认|会)",
+                        r"\1\2", prompt)
+        prompt = re.sub(r"(点击|单击|按下)\s*[“「『\"']([^”」』\"'\n]{1,30})[”」』\"']\s*(按钮|入口)?",
+                        "点击按钮", prompt)
+        prompt = re.sub(r"(失败|不可用|超时|未通过|异常|无效|出错)((?:时|后|页面|系统|会|将|自动)*)改为"
+                        r"(?=显示|展示|返回|生成)", r"\1\2", prompt)
+    for clause in re.split(r"[，。！？；,;.!?\n]|而是|但(?:是)?|改为|只要|\bbut\b", prompt or "", flags=re.I):
+        # 区分用户要画的图和业务步骤中提到的图，兼容“结构图就不用了”。
+        clause = re.sub(
+            r"(?:调用图(?!表)|调用关系|调用链|结构图|代码导航)\s*(?:就|也|都)?"
+            r"(?:不(?:要|用|必|需要|画|生成)|无需|免了|别画)", "", clause,
+        )
+        if business:
+            clause = re.sub(r"(点击|按下|单击)(?:生成|显示|查看|打开)?(?:规则|文件|目录|项目|代码)*(?:结构图|调用图)(?:按钮|入口)",
+                            "操作按钮", clause)
+            # 阅读、下载和导出是流程中的动作。保留同句中另行要求绘制的图。
+            action = (
+                r"(?:查看|浏览|预览|打开|导出|下载|保存|分享)\s*(?:已有|现有|原来|当前|生成|的|规则|项目|代码|文件|目录|函数)*"
+                r"(?:结构图|调用图(?!表)|调用关系|调用链)"
+            )
+            clause = re.sub(r"(?:用户|页面|工作台|系统|点击|选择|包括|包含|以及|到|如何|怎样)"
+                            r"(?:可以|能够|手动|自动|再次|会|可|去|\s)*" + action, "操作图表", clause)
+            clause = re.sub(action + r"(?=时|后|前|的流程|的过程|的操作|的业务流程)", "操作图表", clause)
+            # A view shown by the application on failure is an action inside
+            # the requested workflow, not a request to draw that view.
+            clause = re.sub(
+                r"(?:失败|不可用|超时|不通过|未通过|异常|无效|出错|页面|工作台)"
+                r"(?:时|后|则|就|如何|怎么|怎样|自动|会|将|向用户|给用户|用户|页面|系统|应该|应|默认|回退并)*"
+                r"(?:展示|显示|返回|采用|改用|使用|加载|呈现|生成|看到|看见|提供|走)"
+                r"(?=\s*(?:默认|已有|现有|原来|原有|原先|规则|生成|文件|目录|项目|代码|的)*(?:结构图|调用图|调用关系|调用链))",
+                "沿用", clause,
+            )
+        clause = re.sub(
+            r"(?:回退|退回|降级|切换|兜底|还原|恢复|沿用|保留)(?:成|到|为|至)?"
+            r"\s*(?:默认|已有|既有|现有|原有|原先|原来|原|规则|生成|文件|目录|项目|代码|的)*"
+            r"(?:结构图|调用图|调用关系|调用链)", "", clause,
+        )
+        positive = negative.split(clause, maxsplit=1)[0]
+        if re.search(r"调用(?:图(?!表|片|像|形)|关系|结构|链|树|拓扑)|\bcall graph\b", positive, re.I):
+            calls = True
+        if re.search(r"结构图|代码导航|\bstructural diagram\b", positive, re.I):
+            structure = True
+    return calls, calls or structure
+
 
 @dataclass
 class AgentResult:
@@ -33,6 +96,7 @@ class SourceFileContext:
     language: str | None
     line_count: int
     file_hash: str | None
+    line_endings: str | None = None
 
 
 @dataclass(frozen=True)
@@ -65,6 +129,9 @@ class AnalysisContextSnapshot:
     chunks: tuple[CodeChunkContext, ...]
     code_version: str | None = None
     calls: tuple | None = None
+    # Only the selected function's lexical mask, indexed by original source line.
+    # This never enters the prompt, the source chunks or the saved diagram.
+    function_mask: tuple[bytes, ...] = ()
 
 
 def safe_label(text: str, max_len: int = 40) -> str:
@@ -195,7 +262,8 @@ class AgentOrchestrator:
 
             # 先用已验证的规则生成器产出稳定结果和精准源码映射，作为兜底。
             start = time.time()
-            wants_calls = diagram_type == "flowchart" and re.search(r"调用|call graph", prompt or "", re.I)
+            calls_requested, structural = _requested_structure(prompt)
+            wants_calls = diagram_type == "flowchart" and calls_requested
             supplemented = 0
             if wants_calls:
                 from app.parsing.dependency_analyzer import frozen_calls
@@ -217,7 +285,15 @@ class AgentOrchestrator:
             ))
             mapping = rule_mapping
             final_mermaid = rule_mermaid
-            code_context = self._build_code_context(source_files, symbols, chunks, prompt=prompt)
+            cite_sources = self.llm_enabled and diagram_type == "flowchart" and not structural
+            references: dict[str, Fragment] = {}
+            source_notes: SourceNotes = {}
+            source_issues = {}
+            context_status = ContextStatus()
+            code_context = self._build_code_context(
+                source_files, symbols, chunks, prompt=prompt, references=references if cite_sources else None,
+                status=context_status,
+            )
             has_evidence = bool(symbols or chunks)
             generation_mode = "structural_fallback"
             quality_status = "degraded"
@@ -238,26 +314,39 @@ class AgentOrchestrator:
                     code_context=code_context,
                     node_hints=self._build_node_hints(mapping),
                     baseline_mermaid=rule_mermaid,
+                    source_notes=source_notes if references else None,
+                    source_issues=source_issues,
                 )
                 if llm_mermaid:
                     candidate = self._augment_mapping_for_mermaid(
                         llm_mermaid, rule_mapping, code_context, baseline=rule_mermaid
                     )
-                    # Never invent a link for a renamed object. Keep the original graph
-                    # if the generated one discarded every available source anchor.
+                    # Business references prove individual excerpts, not edges or structural relationships.
+                    citations = self._business_sources(
+                        llm_mermaid, source_notes, references, source_files, symbols, chunks, candidate,
+                        getattr(snapshot, "function_mask", ()),
+                        issues=source_issues,
+                    ) if references else {}
+                    candidate.update(citations)
+                    if citations:
+                        modules = {chunk.file_id: chunk.content for chunk in chunks if chunk.chunk_type == "module"}
+                        candidate = reconcile_branches(
+                            llm_mermaid, candidate, lambda item: modules.get(item["file_id"]),
+                        )
+                        citations = {key: value for key, value in candidate.items() if value.get("reference_line")
+                                     and value.get("evidence_role") not in ("notice", "declaration")}
                     require_symbol = any(n.get("symbol_id") and n.get("code")
                                          for n in rule_mapping.values())
 
                     def linked(nodes):
                         return any(n.get("file_path") and n.get("code") and not n.get("unresolved")
+                                   and n.get("evidence_role") not in ("notice", "declaration")
                                    and (not require_symbol or n.get("symbol_id"))
-                                   for n in nodes.values())
+                                   for item in nodes.values() for n in source_locations(item))
 
-                    needs_source = scope_paths is not None or re.search(
-                        r"源码定位|结构图|调用(?:图|关系|结构|链)|代码导航|源码映射|"
-                        r"\b(?:call graph|source map|source navigation|structural diagram)\b",
-                        prompt or "", re.I)
-                    if wants_calls or (needs_source and linked(rule_mapping)):
+                    needs_source = scope_paths is not None or structural or re.search(
+                        r"源码定位|源码映射|\b(?:source map|source navigation)\b", prompt or "", re.I)
+                    if wants_calls or (needs_source and not citations and linked(rule_mapping)):
                         problem = source_problem(rule_mermaid, llm_mermaid, candidate,
                                                  snapshot.code_version if snapshot else None)
                         if not problem and wants_calls:
@@ -358,9 +447,9 @@ class AgentOrchestrator:
                 if generation_mode == "business" and supplemented:
                     reason += f"；已按静态索引补充模型遗漏的 {supplemented} 条调用"
                 reason += f"；当前视图含 {total} 条静态调用边，{coverage}"
-            if "上下文省略" in code_context:
+            if context_status.omitted:
                 reason += "；Provider 上下文已省略部分源码，未展示证据不能作为完整业务依据"
-            if "证据不足" in code_context:
+            if context_status.incomplete:
                 reason += "；目标代码证据不足，请结合完整源码核对"
 
             logs.append(
@@ -476,11 +565,13 @@ class AgentOrchestrator:
         code_context: str,
         node_hints: str,
         baseline_mermaid: str,
+        source_notes: SourceNotes | None = None,
+        source_issues: dict | None = None,
     ) -> tuple[str | None, str | None]:
         self._llm_usage = {}
         try:
             from app.agents.llm_provider import LLMProvider, LLMResult
-            from app.agents.prompts import MERMAID_SYSTEM_PROMPT, MERMAID_USER_TEMPLATE
+            from app.agents.prompts import FLOW_SOURCE_PROMPT, MERMAID_SYSTEM_PROMPT, MERMAID_USER_TEMPLATE
 
             llm = LLMProvider(model=self.llm_model, settings=self.settings)
             user_content = MERMAID_USER_TEMPLATE.format(
@@ -493,7 +584,10 @@ class AgentOrchestrator:
                 code_context=code_context,
             )
             try:
-                output = llm.chat(system_prompt=MERMAID_SYSTEM_PROMPT, user_prompt=user_content)
+                system_prompt = MERMAID_SYSTEM_PROMPT
+                if source_notes is not None:
+                    system_prompt += FLOW_SOURCE_PROMPT
+                output = llm.chat(system_prompt=system_prompt, user_prompt=user_content)
             finally:
                 close = getattr(llm, "close", None)
                 if callable(close):
@@ -504,7 +598,12 @@ class AgentOrchestrator:
                                    "usage_collected": output.prompt_tokens is not None and output.completion_tokens is not None}
                 output = output.content
             # Local/legacy providers returning only text have unknown usage.
-            mermaid_code = normalize_decision_quotes(self._strip_markdown_fences(output))
+            mermaid_code = output
+            if source_notes is not None:
+                mermaid_code, notes = split_source_notes(mermaid_code, source_issues)
+                source_notes.update(notes)
+            mermaid_code = self._strip_markdown_fences(mermaid_code)
+            mermaid_code = normalize_decision_quotes(mermaid_code)
 
             if (diagram_type or "").lower() in {"state", "statediagram", "statediagram-v2"}:
                 mermaid_code = self._repair_state_diagram(mermaid_code)
@@ -641,10 +740,11 @@ class AgentOrchestrator:
         symbols: list[Symbol],
         chunks: list[CodeChunk],
         prompt: str = "",
+        references: dict[str, Fragment] | None = None,
+        status: ContextStatus | None = None,
     ) -> str:
-        from app.agents.context_builder import build_code_context
-
-        return build_code_context(source_files, symbols, chunks, prompt, self.max_context_chars)
+        return build_code_context(source_files, symbols, chunks, prompt, self.max_context_chars,
+                                  references=references, status=status)
 
     def _build_node_hints(self, mapping: dict) -> str:
         hints: list[str] = []
@@ -660,6 +760,96 @@ class AgentOrchestrator:
             if len(hints) >= 80:
                 break
         return "\n".join(hints) or "无"
+
+    def _business_sources(self, code, notes, references, source_files, symbols, chunks, candidate,
+                          function_mask=(), *, issues=None) -> dict:
+        """Validate every citation independently against the numbered source fragments."""
+        graph = read_graph(code)
+        if not graph or graph.diagram_type != "flowchart":
+            return {}
+        signatures = graph.object_signatures()
+        files = {f.relative_path: f for f in source_files}
+        by_file = self._group_chunks_by_file(chunks)
+        by_symbol = self._group_symbols_by_file(symbols)
+        executable = {}
+        columns = {}
+        issues = {} if issues is None else issues
+        matched = {}
+        for node, ref, excerpt, label in (
+            (node, *note) for node, group in notes.items() for note in group
+        ):
+            ref, _, requested = ref.partition(":")
+            fragment = references.get(ref)
+            # Preserve confirmed structural evidence. A reused ID with a different
+            # label has no inherited source and must prove its own excerpt.
+            if node not in signatures or candidate.get(node, {}).get("file_path"):
+                continue
+            if not fragment:
+                issues[node] = "引用的片段不在本次分析范围内"
+                continue
+            file = files.get(fragment.path)
+            if not file or not file.file_hash:
+                issues[node] = "无法核对引用的文件版本"
+                continue
+            if file.id not in executable:
+                module = next((c for c in by_file.get(file.id, ()) if c.chunk_type == "module"), None)
+                executable[file.id] = executable_lines(file.language, module.content, file.relative_path) if module else function_mask
+                if module and file.language in ("typescript", "vue"):
+                    columns[file.id] = function_column_map(module.content, file.relative_path)
+            hits = matching_offsets(fragment, excerpt, executable[file.id], with_columns=True,
+                                    require_live_calls=True)
+            if requested:
+                hits = [h for h in hits if fragment.start + h[0] == int(requested)]
+            if len(hits) != 1:
+                issues[node] = (f"摘录匹配到 {len(hits)} 处代码，缺少唯一位置" if hits
+                                else "指定行与可执行源码不符" if requested else "摘录未匹配到可执行源码")
+                continue
+            offset, column = hits[0]
+            lo, hi = max(0, offset - 2), min(len(fragment.lines), offset + 4)
+            start, end = fragment.start + lo, fragment.start + hi - 1
+            lines = fragment.lines[lo:hi]
+            # Fragments can fall back to signatures. Require exact indexed lines,
+            # including blanks, in the selected project revision before linking.
+            if not any(
+                chunk.start_line <= start and end <= chunk.end_line
+                and tuple(self._chunk_lines(chunk)[start - chunk.start_line:end - chunk.start_line + 1]) == lines
+                for chunk in by_file.get(file.id, ())
+            ):
+                issues[node] = "引用内容与索引快照不符"
+                continue
+            owners = by_symbol.get(file.id, ())
+            if file.id in columns:
+                # Use the cited token, not the six-line display window. Top-level
+                # calls next to an inline declaration belong to no function.
+                point = fragment.start + offset, column
+                enclosing = []
+                for s in owners:
+                    bounds = columns[file.id].get((s.qualified_name or s.name, s.start_line, s.end_line))
+                    if bounds and (s.start_line, bounds[0]) <= point < (s.end_line, bounds[1]):
+                        enclosing.append((s, bounds))
+                owner = min(enclosing, key=lambda pair: (pair[0].end_line - pair[0].start_line,
+                                                          pair[1][1] - pair[1][0]), default=None)
+                symbol = owner[0] if owner else None
+            else:
+                symbol = min(
+                    (s for s in owners if s.start_line and s.end_line
+                     and s.start_line <= fragment.start + offset <= s.end_line),
+                    key=lambda s: s.end_line - s.start_line, default=None,
+                )
+            info = self._source_info(file, code="\n".join(lines), start_line=start, end_line=end, symbol=symbol)
+            if file.language in ("typescript", "vue"):
+                info["reference_column"] = column
+            if label:
+                info["location_label"] = label
+            matched.setdefault(node, []).append(dict(
+                info, node_id=node, object_label=signatures[node][0], reference_line=fragment.start + offset,
+            ))
+        result = {node: pack_locations(group) for node, group in matched.items()}
+        for node, signature in signatures.items():
+            if node not in result and candidate.get(node, {}).get("unresolved"):
+                candidate[node] = dict(candidate[node], object_label=signature[0],
+                                       reason=issues.get(node, "模型没有提供可核对的源码引用"))
+        return result
 
     def _augment_mapping_for_mermaid(
         self, mermaid_code: str, mapping: dict, _code_context: str, *, baseline: str = ""
@@ -749,6 +939,12 @@ class AgentOrchestrator:
             else:
                 item["code_version"] = code_version or item.get("file_hash")
                 item["object_type"] = "symbol" if item.get("symbol_id") is not None else "file"
+                if info.get("source_locations"):
+                    item = pack_locations([
+                        dict(row, code_version=code_version or row.get("file_hash"), diagram_type=diagram_type,
+                             object_type="symbol" if row.get("symbol_id") is not None else "file")
+                        for row in source_locations(info)
+                    ])
             enriched[key] = item
         return enriched
 
@@ -930,6 +1126,7 @@ class AgentOrchestrator:
         mapping[project_node] = project_info
         mapping[project_label] = project_info
 
+        include_all = _requested_structure(prompt)[0]
         symbols_by_file = self._group_symbols_by_file(symbols)
         chunks_by_file = self._group_chunks_by_file(chunks)
         for source_file in source_files:
@@ -943,7 +1140,7 @@ class AgentOrchestrator:
             self._put_mapping(mapping, file_label, file_source_info)
             file_symbols = symbols_by_file.get(source_file.id, [])
             if file_symbols:
-                for symbol in (file_symbols if re.search(r"调用|call graph", prompt or "", re.I) else file_symbols[:8]):
+                for symbol in (file_symbols if include_all else file_symbols[:8]):
                     symbol_node = self._symbol_node_id("Sym", source_file, symbol)
                     symbol_label = safe_label(f"{symbol.kind}: {symbol.name}")
                     if not append(f'    {file_node} --> {symbol_node}["{symbol_label}"]', edge=True):

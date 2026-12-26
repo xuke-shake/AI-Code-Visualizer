@@ -5,6 +5,7 @@ from app.models.symbol import Symbol
 from app.models.source_file import SourceFile
 from app.models.code_chunk import CodeChunk
 from app.models.dependency import Dependency
+from app.services.function_scope import SCRIPT_EXTENSIONS, scoped_script_content
 from app.parsing.search_terms import RUNTIME_COUNTS, GENERAL_TERMS, concepts, keyword_terms
 
 
@@ -21,7 +22,9 @@ def scoped_evidence(db, project, question, function, hits):
         from app.parsing.search_terms import source_terms
         anchored = set()
         for hit in hits:
-            for terms in source_terms(hit["content"]).code.values():
+            path = hit.get("file") or ""
+            script = path if path.lower().endswith(SCRIPT_EXTENSIONS) else ""
+            for terms in source_terms(hit["content"], script_path=script).code.values():
                 anchored.update(concepts(terms))
         if not (requested - {"notification"} or requested) <= anchored:
             return [], False
@@ -80,11 +83,29 @@ def scoped_evidence(db, project, question, function, hits):
         if not pair:
             continue
         chunk, path = pair
+        content = chunk.content
+        if path.lower().endswith(SCRIPT_EXTENSIONS):
+            content = scoped_script_content(db, symbol, path, content)
+            if not content:
+                continue
+            # A function may start/end mid-line. Such excerpts cannot serve
+            # as complete lines for the historical source reader.
+            partial = [n for n, raw, clipped in zip(range(chunk.start_line, chunk.end_line + 1),
+                                                    chunk.content.split("\n"), content.split("\n"))
+                       if raw != clipped]
+            if partial:
+                for hit in hits:
+                    if hit.get("file") == path and hit.get("symbol") == chunk.symbol_name:
+                        hit["partial_lines"] = partial
+        else:
+            partial = []
         found.append(dict(file=path, start_line=chunk.start_line, end_line=chunk.end_line,
                           symbol=chunk.symbol_name, kind=chunk.chunk_type, symbol_start_line=chunk.start_line,
-                          symbol_end_line=chunk.end_line, content=chunk.content, revision=project.last_index_version,
+                          symbol_end_line=chunk.end_line, content=content, revision=project.last_index_version,
                           score=1.0, sources=["definition" if sid == root.id else "call"],
                           _anchor_line=chunk.start_line))
+        if partial:
+            found[-1]["partial_lines"] = partial
         if locate:
             break
         queue.extend(db.scalars(select(Dependency.target_symbol_id).where(

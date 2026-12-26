@@ -13,6 +13,9 @@ from app.parsing import file_scanner
 from app.parsing.file_scanner import SourceInventory
 from app.parsing.symbol_extractor import extract_and_save
 from app.parsing.tree_parser import SymbolInfo, parse_source
+from app.parsing.vue_parser import parse_vue
+
+INDEXED_LANGUAGES = {"python", "vue", "typescript"}
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +80,33 @@ def _prepare_python(location: dict, code: str) -> PreparedModule:
         cfg = control_flow_analyzer.build_cfg(code)
     except Exception as exc:
         raise FileAnalysisError(location, "control_flow", exc) from exc
-    return PreparedModule(symbols, {"version": location["file_hash"], **cfg.to_dict()})
+    metadata = {"version": location["file_hash"], **cfg.to_dict()}
+    # Normalized chunks cannot recover the original hash for mixed line endings.
+    if "\r" in code:
+        import re
+        endings = {"\n": "L", "\r\n": "C", "\r": "R"}
+        sequence = "".join(endings[e] for e in re.findall(r"\r\n?|\n", code))
+        if len(set(sequence)) > 1:
+            metadata["line_endings"] = sequence + ("" if code.endswith(("\n", "\r")) else "-")
+    return PreparedModule(symbols, metadata)
+
+
+def script_symbols(language: str, path: str, code: str):
+    if language == "vue":
+        return parse_vue(code)
+    from app.parsing.vue_parser import parse_typescript
+    return parse_typescript(code, path)
+
+
+def _prepare_module(location: dict, code: str) -> PreparedModule:
+    if location["language"] in {"vue", "typescript"}:
+        try:
+            return PreparedModule(script_symbols(location["language"], location["relative_path"], code), None)
+        except SyntaxError as exc:
+            raise FileAnalysisError(location, "syntax", exc) from exc
+        except Exception as exc:
+            raise FileAnalysisError(location, "symbols", exc) from exc
+    return _prepare_python(location, code)
 
 
 def prepare_parse(zip_path: Path, *, checkpoint: Callable[[], None] | None = None) -> PreparedParse:
@@ -86,23 +115,23 @@ def prepare_parse(zip_path: Path, *, checkpoint: Callable[[], None] | None = Non
     for path, info in inventory.items():
         if checkpoint is not None:
             checkpoint()
-        if info["language"] != "python":
+        if info["language"] not in INDEXED_LANGUAGES:
             continue
         location = {"relative_path": path, "language": info["language"], "file_hash": info["hash"]}
         try:
-            modules[path] = _prepare_python(location, info["content"])
+            modules[path] = _prepare_module(location, info["content"])
         except FileAnalysisError as exc:
             modules[path] = exc
     return PreparedParse(inventory, modules, checkpoint)
 
 
-def index_python_file(
+def index_source_file(
     db: Session, file: SourceFile, code: str, prepared: PreparedModule | None = None,
 ) -> tuple[int, int]:
-    module = prepared if prepared is not None else _prepare_python(_file_location(file), code)
+    module = prepared if prepared is not None else _prepare_module(_file_location(file), code)
     file.control_flow = module.control_flow
     file.control_flow_error = None
-    if module.control_flow is None:
+    if not code.strip():
         file.parse_status = "empty"
         return 0, 0
     try:
@@ -150,12 +179,12 @@ def parse_project(db: Session, project_id: int, source: Path | PreparedParse) ->
             prepared.checkpoint()
         file = files[item["id"]]
         try:
-            if file.language == "python":
+            if file.language in INDEXED_LANGUAGES:
                 module = prepared.modules[file.relative_path]
                 if isinstance(module, FileAnalysisError):
                     raise module
                 with db.begin_nested():
-                    symbols, chunks = index_python_file(db, file, item["content"], module)
+                    symbols, chunks = index_source_file(db, file, item["content"], module)
                 stats["symbols"] += symbols
                 stats["chunks"] += chunks
                 message = "空文件，无可提取符号" if file.parse_status == "empty" else f"解析成功，提取符号 {symbols} 个"
@@ -179,7 +208,7 @@ def parse_project(db: Session, project_id: int, source: Path | PreparedParse) ->
             if prepared.checkpoint is not None:
                 prepared.checkpoint()
             file = files[item["id"]]
-            if file.parse_status != "parsed":
+            if file.language != "python" or file.parse_status != "parsed":
                 continue
             try:
                 stats["dependencies"] += extract_file_dependencies(db, file, item["content"], cache)

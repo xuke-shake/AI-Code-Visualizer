@@ -1,11 +1,12 @@
 import json
 from uuid import uuid4
-from app.services.diagram_service import DiagramService
+from app.services.diagram_service import DiagramService, scope_warning
 from pathlib import Path
 from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.exceptions import AppException, NotFoundException
 from app.models.diagram import Diagram, DiagramVersion
+from app.tools.diagram_evidence import source_locations
 
 
 class ExportService:
@@ -33,15 +34,25 @@ class ExportService:
         stem = filename or f"diagram_{diagram.id}_v{version}"
         safe_stem = "".join(ch if ch.isalnum() or ch in "_-" else "_" for ch in stem)[:128]
         content = f"# {data['title']}\n\n```mermaid\n{data['mermaid_code']}\n```\n"
+        if data.get("generation_mode") in ("business", "edited"):
+            warning = scope_warning(data.get("generation_reason"))
+            if warning:
+                content += "\n" + warning + "\n"
         revision = data["code_version"]
-        locations = [
-            [key, item["file_path"], item.get("start_line"), item.get("end_line")]
-            for key, item in mapping.items()
-            if revision and isinstance(item, dict) and not item.get("unresolved")
-            and item.get("node_id") == key and item.get("file_path") and item.get("code_version") == revision
+        details = [
+            dict(node_id=key, file_path=item["file_path"], start_line=item.get("start_line"),
+                 end_line=item.get("end_line"), reference_line=item.get("reference_line"),
+                 location_label=item.get("location_label"),
+                 reference_kind=item.get("reference_kind") or ("model" if item.get("reference_line") else None),
+                 **{k: item[k] for k in ("guard_line", "evidence_nodes", "also_cited", "evidence_role")
+                    if item.get(k)})
+            for key, node in mapping.items()
+            for item in source_locations(node)
+            if revision and item.get("node_id") == key and item.get("code_version") == revision
         ]
+        locations = [[row["node_id"], row["file_path"], row["start_line"], row["end_line"]] for row in details]
         proof = dict(project=str(diagram.project_id), diagram=str(diagram.id), version=version,
-                     revision=revision, draft=False, locations=locations)
+                     revision=revision, draft=False, locations=locations, location_details=details)
         located = {row[0] for row in locations}
         proof["calls"] = [
             dict(site, caller_node=start, target_node=end)

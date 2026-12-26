@@ -10,7 +10,10 @@ import ast
 
 
 IDENTIFIER = r"[a-zA-Z_][a-zA-Z0-9_-]*"
-FLOW_NODE = rf'({IDENTIFIER})(?:\[(?:"([^"\r\n]*)"|([^\[\]";]+))\])?'
+FLOW_NODE = (
+    rf'({IDENTIFIER})'
+    r'(?:\[(?:"([^"\r\n]*)"|([^\[\]";]+))\]|\{("[^"{};\r\n]+"|[^"{};|\r\n]+)\})?'
+)
 FLOW_LINK = re.compile(
     rf'{FLOW_NODE}\s*(?:(-->|---|==>|-\.->)\s*(?:\|([^|;\r\n]*)\|\s*)?'
     rf'|--\s+("[^"]*"|[^"\[\]{{}};|]+?)\s+-->\s*){FLOW_NODE}'
@@ -82,26 +85,28 @@ def read_graph(code: str) -> GraphEvidence | None:
         if not line or line.startswith("%%"):
             continue
         if diagram_type == "flowchart":
-            # A diamond has its own signature. Changing shape invalidates old evidence.
-            decision = re.fullmatch(r'(?:(.+?-->\s*(?:\|[^|;\n]*\|\s*)?))?(' + IDENTIFIER + r')\{"([^"{};\n]+)"\}',line)
-            if decision:
-                prefix, ident, label = decision.groups()
-                graph.declare(ident, (label.strip(), "decision"))
-                if not prefix:
-                    continue
-                line = prefix + ident
             if link := FLOW_LINK.fullmatch(line):
-                start, quoted_start, plain_start, arrow, label, inline_label, end, quoted_end, plain_end = link.groups()
-                graph.links.append((start, end, arrow or "-->", inline_label if inline_label is not None else label))
-                nodes = [(start, quoted_start, plain_start), (end, quoted_end, plain_end)]
+                start, sq, sp, sd, arrow, label, inline_label, end, eq, ep, ed = link.groups()
+                edge = inline_label if inline_label is not None else label
+                if edge is not None:
+                    edge = edge.strip()
+                    if len(edge) >= 2 and edge[0] == edge[-1] == '"':
+                        edge = edge[1:-1].strip()
+                graph.links.append((start, end, arrow or "-->", edge))
+                nodes = [(start, sq, sp, sd), (end, eq, ep, ed)]
             elif node := re.fullmatch(FLOW_NODE, line):
                 nodes = [node.groups()]
             elif re.fullmatch(r"(?:style|classDef|class|linkStyle)\s+[\w ,#.:%-]+", line):
                 continue
             else:
                 return None
-            for node_id, quoted, plain in nodes:
-                if quoted is not None or plain is not None:
+            for node_id, quoted, plain, decision in nodes:
+                # Inline declarations on either end of an edge have the same
+                # identity as standalone ones. A shape change still invalidates it.
+                if decision is not None:
+                    label = decision[1:-1] if decision.startswith('"') else decision
+                    graph.declare(node_id, (label.strip(), "decision"))
+                elif quoted is not None or plain is not None:
                     graph.declare(node_id, ((quoted if quoted is not None else plain).strip(),))
         elif diagram_type == "state":
             if state := STATE.fullmatch(line):
@@ -136,6 +141,101 @@ def read_graph(code: str) -> GraphEvidence | None:
     return graph if owner is None else None
 
 
+MAX_SOURCE_LOCATIONS = 8
+SourceNotes = dict[str, list[tuple[str, str, str]]]
+
+
+def source_locations(item: dict) -> list[dict]:
+    """Flatten a business node without granting secondary sites its identity or version."""
+    if not isinstance(item, dict) or item.get("unresolved") or not item.get("file_path"):
+        return []
+    if "source_locations" not in item:
+        return [item]
+    primary = {key: value for key, value in item.items() if key != "source_locations"}
+    rows = item["source_locations"]
+    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+        return [primary]
+    # The primary is authoritative for old readers. Never let a list replace it.
+    if any(rows[0].get(k) != primary.get(k) for k in (
+        "file_id", "file_path", "file_hash", "reference_line", "start_line", "end_line", "code",
+        "node_id", "object_label", "code_version",
+    )):
+        return [primary]
+    result = []
+    seen = set()
+    for row in [primary, *rows[1:MAX_SOURCE_LOCATIONS]]:
+        if not isinstance(row, dict) or row.get("unresolved") or "source_locations" in row:
+            continue
+        if any(row.get(k) != primary.get(k) for k in ("node_id", "object_label", "code_version")):
+            continue
+        if not all(isinstance(row.get(k), str) and row[k] for k in ("file_path", "file_hash", "code")):
+            continue
+        start, ref, end = (row.get(k) for k in ("start_line", "reference_line", "end_line"))
+        if not all(type(v) is int for v in (start, ref, end)) or not 1 <= start <= ref <= end:
+            continue
+        if row["code"].count("\n") != end - start or (row["file_path"], ref) in seen:
+            continue
+        seen.add((row["file_path"], ref))
+        result.append(row)
+    return result
+
+
+def pack_locations(locations: list[dict]) -> dict:
+    """Keep the legacy fields on the node and store flat, ordered sites only."""
+    flat = []
+    seen = set()
+    for row in locations:
+        key = (row.get("file_path"), row.get("reference_line"))
+        if key not in seen:
+            seen.add(key)
+            flat.append({k: v for k, v in row.items() if k != "source_locations"})
+        if len(flat) == MAX_SOURCE_LOCATIONS:
+            break
+    return dict(flat[0], source_locations=flat) if len(flat) > 1 else flat[0]
+
+
+def split_source_notes(code: str, issues: dict | None = None) -> tuple[str, SourceNotes]:
+    """Consume private, per-generation source notes before Mermaid validation and storage."""
+    diagram, notes = [], {}
+    issues = {} if issues is None else issues
+    for line in code.splitlines():
+        if not re.match(r"^\s*%%\s*source\b", line):
+            diagram.append(line)
+            continue
+        header = re.match(rf"\s*%%\s*source\s+({IDENTIFIER})\b", line)
+        if not header:
+            continue
+        node = header[1]
+        match = re.fullmatch(
+            r"\s+(S[1-9][0-9]*(?::[1-9][0-9]{0,8})?)(?:\s+\[([^\[\]\r\n]{1,40})\])?\s*\|\s*(.+)",
+            line[header.end():],
+        )
+        if not match:
+            issues[node] = "源码引用格式有误"
+            continue
+        ref, label, excerpt = match.groups()
+        excerpt = excerpt.strip()
+        if not 5 <= len(excerpt) <= 160:
+            issues[node] = "引用摘录长度超出限制"
+            continue
+        notes.setdefault(node, []).append((ref, excerpt, (label or "").strip()))
+
+    # Reject only ambiguous excerpts. Keep independent locations on the same node.
+    verified = {}
+    for node, group in notes.items():
+        exact = Counter((ref, text) for ref, text, _ in group)
+        unlabelled = Counter((ref.partition(":")[0], text) for ref, text, label in group if not label)
+        distinct = [
+            (ref, text, label) for ref, text, label in group
+            if exact[ref, text] == 1 and (label or unlabelled[ref.partition(":")[0], text] == 1)
+        ]
+        if len(distinct) != len(group):
+            issues[node] = "节点有多条重复引用，无法唯一确认"
+        if distinct:
+            verified[node] = distinct[:MAX_SOURCE_LOCATIONS]
+    return "\n".join(diagram), verified
+
+
 def bind_rule_evidence(code: str, mapping: dict) -> dict:
     graph = read_graph(code)
     if not graph:
@@ -159,6 +259,18 @@ def retain_evidence(baseline: str, code: str, mapping: dict | None) -> dict:
         return {}
     old_objects = previous.object_signatures()
     new_objects = current.object_signatures()
+    def same_branch(row, key):
+        dependencies = row.get("evidence_nodes")
+        if not isinstance(dependencies, list) or not all(isinstance(n, str) for n in dependencies):
+            return False
+        involved = {key, *dependencies}
+        if any(n not in new_objects or old_objects.get(n) != new_objects[n] for n in involved):
+            return False
+
+        def relevant(graph):
+            return Counter(edge for edge in graph.links if edge[0] in involved or edge[1] in involved)
+        return relevant(previous) == relevant(current)
+
     retained = {}
     for node_id, signature in new_objects.items():
         original = mapping.get(node_id)
@@ -170,6 +282,15 @@ def retain_evidence(baseline: str, code: str, mapping: dict | None) -> dict:
             and signature == old_objects.get(node_id)
             and old_objects.get(owner) == new_objects.get(owner)
         ):
+            if original.get("reference_kind") in ("retained_default", "branch_guard") or original.get("source_locations"):
+                # A cited assignment alone does not prove it is retained under a new condition.
+                rows = source_locations(original)
+                independent = [row for row in rows if row.get("reference_kind") not in ("retained_default", "branch_guard")
+                               or same_branch(row, node_id)]
+                if len(independent) < len(rows):
+                    if not independent:
+                        continue
+                    original = pack_locations(independent)
             retained[node_id] = {key: value for key, value in original.items() if key not in ("structure_from", "calls_from")}
 
     allowed_edges = previous.containment_candidates() & current.containment_candidates()

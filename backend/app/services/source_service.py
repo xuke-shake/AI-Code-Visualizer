@@ -18,6 +18,7 @@ from app.parsing.source_lines import split_source_lines
 from app.services.task_source import indexed_source_matches
 from app.services.upload_service import UploadService
 from app.tools.hash_utils import sha256_text
+from app.tools.diagram_evidence import source_locations
 
 
 def save_index_sources(db: Session, project_id: int, version: str | None, inventory: dict) -> None:
@@ -137,22 +138,36 @@ def _evidence_ranges(item: dict, first, last, code):
 def _archived_evidence(db: Session, project_id: int, version: str, path: str,
                        start: int, end: int) -> list[str] | None:
     def candidates():
-        saved = db.scalars(
-            select(DiagramVersion.node_mapping_json)
+        saved = db.execute(
+            select(DiagramVersion.node_mapping_json, DiagramVersion.generation_json)
             .join(Diagram, Diagram.id == DiagramVersion.diagram_id)
-            .where(Diagram.project_id == project_id)
+            .where(Diagram.project_id == project_id,
+                   (DiagramVersion.code_version == version) | DiagramVersion.code_version.is_(None))
         )
-        for mapping in saved:
-            for item in (mapping or {}).values():
-                if (isinstance(item, dict) and not item.get("unresolved")
-                        and item.get("file_path") == path and item.get("code_version") == version
-                        and isinstance(item.get("object_label"), str)):
-                    yield item, item.get("code")
+        for mapping, metadata in saved:
+            scope = (metadata or {}).get("analysis_scope") or {}
+            if scope.get("kind") == "function" and path.lower().endswith((".vue", ".ts", ".tsx")):
+                # A script function can start/end mid-line. Only interior rows are
+                # guaranteed to represent entire original lines without a snapshot.
+                function = scope.get("function") or {}
+                first, last = function.get("start_line"), function.get("end_line")
+                if not (type(first) is int and type(last) is int and first < start <= end < last):
+                    continue
+            for key, node in (mapping or {}).items():
+                if (isinstance(node, dict) and "source_locations" in node
+                        and scope.get("paths") and path not in scope["paths"]):
+                    continue
+                for item in source_locations(node):
+                    if (item.get("file_path") == path and item.get("code_version") == version
+                            and isinstance(item.get("object_label"), str)
+                            and ("source_locations" not in node or item.get("node_id") == key)):
+                        yield item, item.get("code")
         for evidence in db.scalars(select(QARecord.evidence_json).where(
             QARecord.project_id == project_id, QARecord.source_revision == version,
         )):
             for item in evidence or []:
-                if isinstance(item, dict) and item.get("file") == path:
+                if (isinstance(item, dict) and item.get("file") == path
+                        and not any(start <= n <= end for n in item.get("partial_lines", ()))):
                     yield item, item.get("content")
 
     found = {}

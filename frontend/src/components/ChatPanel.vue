@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { reactive, ref, watch } from 'vue'
 import type { DiagramType } from '@/types'
 
 const props = defineProps<{
   pending: boolean
+  projectId?: string
+  blocked?: boolean
   selectedCount: number
   currentFunction?: string
 }>()
@@ -19,9 +21,14 @@ const form = reactive({
 const validationMessage = ref('')
 const functionName = ref('')
 
+watch(() => props.projectId, () => {
+  functionName.value = ''
+  validationMessage.value = ''
+})
+
 function submit(useCurrentFunction = false): void {
   validationMessage.value = ''
-  if (props.pending) return
+  if (props.pending || props.blocked) return
   if (!useCurrentFunction && props.selectedCount === 0) {
     validationMessage.value = '请至少选择一个已解析文件。'
     return
@@ -64,11 +71,11 @@ function submit(useCurrentFunction = false): void {
         <option value="stateDiagram">状态图</option>
         <option value="classDiagram">架构类图</option>
       </select>
-      <button class="btn-primary" :disabled="pending || selectedCount === 0" @click="submit()">
+      <button class="btn-primary" :disabled="pending || blocked || selectedCount === 0" @click="submit()">
         {{ pending ? '提交中…' : selectedCount === 0 ? '请先选择文件' : '生成图表' }}
       </button>
       <button
-        v-if="currentFunction" class="btn-secondary function-generation" :disabled="pending"
+        v-if="currentFunction" class="btn-secondary function-generation" :disabled="pending || blocked"
         @click="submit(true)"
       >生成当前函数图</button>
     </div>

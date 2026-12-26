@@ -36,7 +36,7 @@ def main():
         from app.models.source_file import SourceFile
         from app.models.symbol import Symbol
         from app.parsing.tree_parser import parse_source
-        from app.services.index_service import IndexService
+        from app.services.index_service import IndexService, new_index_revision
 
         chain = "\n".join(["A0 = 1"] + [f"A{i} = A{i-1}" for i in range(1, 1001)] + ["def target():", "    return A1000"])
         sf = SimpleNamespace(id=1, relative_path="chain.py")
@@ -48,7 +48,9 @@ def main():
         lines = code.splitlines()
         parsed = parse_source(code)
         assert len(parsed) == 4000
-        file = SourceFile(id=1, project_id=1, relative_path="many.py", language="python", parse_status="parsed", file_hash="same", line_count=len(lines))
+        inventory = {"many.py": {"content": code, "hash": "same"}}
+        file = SourceFile(id=1, project_id=1, relative_path="many.py", language="python", parse_status="parsed",
+                          file_hash="same", line_count=len(lines), control_flow={"version": "same"})
         symbols = [Symbol(file_id=1, name=s.name, kind=s.kind, qualified_name=s.qualified_name,
                           start_line=s.start_line, end_line=s.end_line) for s in parsed]
         chunks = [CodeChunk(file_id=1, chunk_type="module", start_line=1, end_line=len(lines), content="\n".join(lines))]
@@ -61,10 +63,10 @@ def main():
                 model = query.column_descriptions[0]["entity"]
                 return SimpleNamespace(all=lambda: chunks if model is CodeChunk else symbols)
 
-        project = SimpleNamespace(id=1, status="ready", source_type="zip", last_index_version="upload:1:v3:benchmark",
-                                  repository=SimpleNamespace(upload_id=1))
+        project = SimpleNamespace(id=1, status="ready", source_type="zip", repository=SimpleNamespace(upload_id=1))
+        project.last_index_version = new_index_revision(project, inventory)
         service = IndexService(LoadedRows())
-        contract = measure(lambda: service._has_current_chunk_contract(project, {"many.py": {"content": code, "hash": "same"}}, {"many.py": file}))
+        contract = measure(lambda: service._has_current_chunk_contract(project, inventory, {"many.py": file}))
         print(json.dumps({"context": {"chain_depth": 1000, "source_chars": len(chain), **context},
                           "contract": {"functions": 4000, "source_chars": len(code), **contract}}, ensure_ascii=False, indent=2))
 

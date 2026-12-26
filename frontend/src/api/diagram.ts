@@ -1,4 +1,4 @@
-import type { DiagramDetail, DiagramType, ExportResult, GenerateDiagramPayload } from '@/types'
+import type { DiagramDetail, DiagramNodeSource, DiagramType, ExportResult, GenerateDiagramPayload } from '@/types'
 import type { GenerationMetadata, CallSite } from '@/types'
 import { requestData } from './http'
 import { API_BASE_URL, OPERATION_TIMEOUT_MS } from '@/utils/config'
@@ -36,6 +36,14 @@ interface BackendDiagram {
 }
 
 interface BackendNodeSource {
+  source_locations?: BackendNodeSource[]
+  location_label?: string
+  reference_line?: number
+  reference_kind?: DiagramNodeSource['referenceKind']
+  also_cited?: boolean
+  evidence_role?: DiagramNodeSource['evidenceRole']
+  guard_line?: number
+  evidence_nodes?: string[]
   node_id?: string | null
   object_label?: string | null
   structure_from?: string[]
@@ -80,29 +88,73 @@ function toFrontendDiagramType(type: BackendDiagramType): DiagramType {
   return 'flowchart'
 }
 
-function toSourceMap(mapping: BackendDiagram['node_mapping_json']): DiagramDetail['sourceMap'] {
+function toSource(key: string, value: BackendNodeSource, revision?: string | null): DiagramNodeSource {
+  const verified = value.node_id === key && typeof value.object_label === 'string'
+    && !value.unresolved && value.file_path != null && value.code_version != null
+    && (revision == null || value.code_version === revision)
+  return {
+    nodeId: value.node_id ?? key,
+    objectLabel: value.object_label,
+    locationLabel: verified && typeof value.location_label === 'string' ? value.location_label.trim() : undefined,
+    structureFrom: verified ? value.structure_from : undefined,
+    callsFrom: verified && value.calls_from ? Object.keys(value.calls_from) : undefined,
+    callSites: verified ? value.calls_from : undefined,
+    lineRanges: verified ? value.line_ranges : undefined,
+    referenceLine: verified ? value.reference_line : undefined,
+    referenceKind: verified ? value.reference_kind : undefined,
+    ...(verified && value.also_cited === true && { alsoCited: true }),
+    ...(verified && value.evidence_role && { evidenceRole: value.evidence_role }),
+    guardLine: verified ? value.guard_line : undefined,
+    evidenceNodes: verified && Array.isArray(value.evidence_nodes) ? value.evidence_nodes : undefined,
+    codeVersion: verified ? value.code_version : null,
+    objectType: value.object_type ?? null,
+    fileId: verified && value.file_id != null ? String(value.file_id) : null,
+    symbolId: verified && value.symbol_id != null ? String(value.symbol_id) : null,
+    fileHash: verified ? value.file_hash : null,
+    filePath: verified ? value.file_path ?? null : null,
+    startLine: verified ? value.start_line ?? null : null,
+    endLine: verified ? value.end_line ?? null : null,
+    code: verified ? value.code ?? '' : '',
+    unresolved: !verified,
+    reason: value.reason || (verified ? undefined : '该对象缺少可核对的源码依据，无法定位'),
+  }
+}
+
+function isCitedLocation(item: DiagramNodeSource): boolean {
+  const { startLine, endLine, referenceLine, code, filePath, fileHash } = item
+  if (item.unresolved || !item.codeVersion || typeof filePath !== 'string' || !filePath.trim()
+    || typeof fileHash !== 'string' || !fileHash.trim() || typeof code !== 'string'
+    || ![startLine, endLine, referenceLine].every(Number.isSafeInteger)
+    || startLine < 1 || referenceLine < startLine || referenceLine > endLine) return false
+  const lines = code.split('\n')
+  return lines.length === endLine - startLine + 1 && !!lines[referenceLine - startLine]?.trim()
+}
+
+function samePrimary(primary: BackendNodeSource, first: BackendNodeSource): boolean {
+  return first && !first.unresolved && first.node_id === primary.node_id && first.object_label === primary.object_label
+    && first.code_version === primary.code_version && first.file_path === primary.file_path && first.file_id === primary.file_id
+    && first.file_hash === primary.file_hash && first.reference_line === primary.reference_line
+    && first.start_line === primary.start_line && first.end_line === primary.end_line && first.code === primary.code
+}
+
+function toSourceMap(mapping: BackendDiagram['node_mapping_json'], revision?: string | null): DiagramDetail['sourceMap'] {
   return Object.fromEntries(Object.entries(mapping || {}).filter(([, value]) => value && typeof value === 'object').map(([key, value]) => {
-    const verified = value.node_id === key && typeof value.object_label === 'string'
-      && !value.unresolved && value.file_path != null && value.code_version != null
-    return [key, {
-      nodeId: value.node_id ?? key,
-      objectLabel: value.object_label,
-      structureFrom: verified ? value.structure_from : undefined,
-      callsFrom: verified && value.calls_from ? Object.keys(value.calls_from) : undefined,
-      callSites: verified ? value.calls_from : undefined,
-      lineRanges: verified ? value.line_ranges : undefined,
-      codeVersion: verified ? value.code_version : null,
-      objectType: value.object_type ?? null,
-      fileId: verified && value.file_id != null ? String(value.file_id) : null,
-      symbolId: verified && value.symbol_id != null ? String(value.symbol_id) : null,
-      fileHash: verified ? value.file_hash : null,
-      filePath: verified ? value.file_path ?? null : null,
-      startLine: verified ? value.start_line ?? null : null,
-      endLine: verified ? value.end_line ?? null : null,
-      code: verified ? value.code ?? '' : '',
-      unresolved: !verified,
-      reason: value.reason || (verified ? undefined : '该对象缺少可核对的源码依据，无法定位'),
-    }]
+    const primary = toSource(key, value, revision)
+    const rows = value.source_locations
+    if (Array.isArray(rows) && samePrimary(value, rows[0]) && isCitedLocation(primary)) {
+      // 保留原主定位，过滤异节点、跨版本和同文件内容不一致的条目。
+      const locations: DiagramNodeSource[] = [{ ...primary, locationLabel: primary.locationLabel || toSource(key, rows[0]).locationLabel }]
+      for (const row of rows.slice(1, 8)) {
+        if (!row || row.source_locations || row.object_label !== primary.objectLabel) continue
+        const item = toSource(key, row, primary.codeVersion)
+        if (!isCitedLocation(item)) continue
+        if (locations.some((prev) => prev.filePath === item.filePath
+          && (prev.fileHash !== item.fileHash || prev.referenceLine === item.referenceLine))) continue
+        locations.push(item)
+      }
+      if (locations.length > 1) primary.sourceLocations = locations
+    }
+    return [key, primary]
   }))
 }
 
@@ -118,7 +170,7 @@ function toDiagramDetail(data: BackendDiagram, generationMetadata?: GenerationMe
     updatedAt: data.saved_at ?? data.created_at,
     codeVersion: data.code_version,
     analysisTaskId: data.analysis_task_id ?? undefined,
-    sourceMap: toSourceMap(data.node_mapping_json),
+    sourceMap: toSourceMap(data.node_mapping_json, data.code_version),
     versions: data.versions?.map((item) => ({
       id: String(item.id), title: item.title, type: toFrontendDiagramType(item.diagram_type),
       version: item.version, savedAt: item.saved_at,

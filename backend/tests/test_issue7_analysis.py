@@ -137,6 +137,82 @@ def test_issue7_module_exports_are_resolved_from_python_bindings(
             assert target == "util.py::fee" and call["status"] == "resolved"
 
 
+def test_issue7_omit_known_constructors_preserve_method_and_shadowed_calls(client, auth_header, test_database):
+    files = {
+        "lib.py": "class Calc:\n    def total(self, a, b): return a + b\n",
+        "app.py": """from lib import Calc
+import lib
+
+def make():
+    c = Calc()
+    d = lib.Calc()
+    return c.total(1, 2)
+
+def shadow(Calc):
+    return Calc()
+
+def known():
+    return lib.Calc.total(Calc(), 1, 2)
+""",
+    }
+    project, _ = create(client, auth_header, files)
+    assert run_task(client, auth_header, project)["status"] == "success"
+    with test_database["session_factory"]() as db:
+        rows = call_rows(db, project)
+    assert sorted((site["caller"], site["evidence"], site["status"], target)
+                  for _, _, target, _, site in rows) == [
+        ("known", "lib.Calc.total()", "resolved", "lib.py::Calc.total"),
+        ("make", "c.total()", "unknown", None),
+        ("shadow", "Calc()", "unknown", None),
+    ]
+
+
+@pytest.mark.parametrize("operation", ["parse", "sync"])
+def test_issue7_refresh_legacy_constructor_sites_without_changing_source_ids(
+    client, auth_header, test_database, monkeypatch, operation,
+):
+    from app.parsing.dependency_analyzer import _CallTargets
+    from test_issue7_index import committed_index
+    from test_r04_r06_contract import _analyze
+
+    project, _ = create(client, auth_header, {
+        "lib.py": "class Cart: pass\n",
+        "orders.py": (
+            "from lib import Cart\n"
+            "def save(x): return x\n"
+            "def create(): return save(Cart()), Cart(), Cart.factory()\n"
+            "def shadow(Cart): return Cart()\n"
+        ),
+    })
+    original = _CallTargets._definition_target
+
+    def legacy_target(self, file_id, binding, attributes):
+        # 旧版把类实例化记成目标文件已知、目标符号未知的调用。
+        return original(self, file_id, binding, attributes) or (file_id, None)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(_CallTargets, "_definition_target", legacy_target)
+        old = run_task(client, auth_header, project)
+        assert old["status"] == "success" and old["result_json"]["call_sites"] == 5
+    diagram = _analyze(client, auth_header, project).json()["data"]["diagram_id"]
+    with test_database["session_factory"]() as db:
+        before = committed_index(db, project)
+        legacy = [edge for edge in before[4] if edge[5] == "unknown_call" and edge[6] == "Cart()" and edge[4]]
+        assert len(legacy) == 1 and len(legacy[0][7]) == 2
+
+    for _ in range(2):
+        result = run_task(client, auth_header, project, operation)
+        assert result["status"] == "success", result
+        assert result["result_json"]["call_sites"] == 3
+        assert result["result_json"]["dependencies"] == len(before[4]) - 1
+        with test_database["session_factory"]() as db:
+            after = committed_index(db, project)
+            assert after[:4] == before[:4] and after[5] == before[5]
+            assert after[4] == [edge for edge in before[4] if edge not in legacy]
+    saved = client.get(f"/api/diagrams/{diagram}", headers=auth_header).json()["data"]
+    assert saved["is_outdated"] is False
+
+
 def test_issue7_walrus_in_comprehension_can_shadow_an_import(client, auth_header, test_database):
     files = {
         "util.py": "def fee(value): return value\n",
@@ -329,3 +405,147 @@ def assert_node_text(file, raw, function, kind, source):
     assert node["start_line"] == node["end_line"]
     line = raw.splitlines()[node["start_line"] - 1]
     assert line[node["start_col"]:node["end_col"]].decode() == source
+
+@pytest.mark.parametrize("operation", ["parse", "sync"])
+def test_nested_source_root_reconciles_legacy_edges_without_replacing_index(
+    client, auth_header, test_database, monkeypatch, operation,
+):
+    from app.models.code_chunk import CodeChunk
+    from app.parsing import dependency_analyzer
+    from test_issue7_index import committed_index
+
+    project, _ = create(client, auth_header, {
+        "frontend/App.vue": "<template>测试</template>",
+        "backend/app/__init__.py": "from app import pricing\n",
+        "backend/app/pricing.py": "class Cart: pass\r\ndef price(): return 3\r\n",
+        "backend/app/export.py": "from .pricing import price\n",
+        "backend/app/orders.py": (
+            "from app.pricing import Cart, price\n"
+            "import app.export as exported\n"
+            "def checkout(): return Cart(), price(), exported.price()\n"
+        ),
+    })
+    with monkeypatch.context() as patch:
+        patch.setattr(dependency_analyzer, "_import_paths", lambda paths: paths)
+        assert run_task(client, auth_header, project)["status"] == "success"
+    with test_database["session_factory"]() as db:
+        assert call_rows(db, project) == []
+        before = committed_index(db, project)
+    for attempt in range(2):
+        task = run_task(client, auth_header, project, operation)
+        assert task["status"] == "success", task
+        with test_database["session_factory"]() as db:
+            after = committed_index(db, project)
+            assert after[:4] == before[:4]
+            assert all(edge[4] for edge in after[4] if edge[5] == "imports")
+            rows = call_rows(db, project)
+            assert [(target, site["source"]) for _, _, target, _, site in rows] == [
+                ("backend/app/pricing.py::price", "price()"),
+                ("backend/app/pricing.py::price", "exported.price()"),
+            ]
+            edges = list(dependency_analyzer.frozen_calls(
+                db.query(SourceFile).filter_by(project_id=project).all(),
+                db.query(Symbol).filter_by(project_id=project).all(),
+                db.query(CodeChunk).filter_by(project_id=project).all(),
+            ))
+            assert [e.call_sites for e in edges] == [[row[-1] for row in rows]]
+            if attempt:
+                assert after == before
+            before = after
+
+
+def test_nested_source_roots_do_not_merge_ambiguous_packages(client, auth_header, test_database):
+    project, _ = create(client, auth_header, {
+        "first/src/app/price.py": "def fee(): return 1\n",
+        "second/backend/app/price.py": "def fee(): return 2\n",
+        "main.py": "from app.price import fee\ndef checkout(): return fee()\n",
+    })
+    assert run_task(client, auth_header, project)["status"] == "success"
+    with test_database["session_factory"]() as db:
+        edges = db.query(Dependency).filter_by(project_id=project).all()
+        assert edges and all(edge.target_file_id is None for edge in edges)
+
+
+def test_callable_receiver_is_not_a_constructor(client, auth_header, test_database):
+    project, _ = create(client, auth_header, {
+        "worker.py": """class Worker:
+    def __call__(self): return 1
+    def run(this): return this(), Worker()
+    @classmethod
+    def make(cls): return cls()
+class Proxy:
+    def invoke(self): return self()
+""",
+    })
+    for operation in ("parse", "sync"):
+        assert run_task(client, auth_header, project, operation)["status"] == "success"
+        with test_database["session_factory"]() as db:
+            rows = call_rows(db, project)
+            assert {site["source"]: target for _, _, target, _, site in rows} == {
+                "this()": "worker.py::Worker.__call__", "self()": None,
+            }
+            assert len(rows) == 2
+
+
+@pytest.mark.parametrize("package", ["backend", "src"])
+def test_source_folder_package_reexports_relative_imports(client, auth_header, test_database, package):
+    project, _ = create(client, auth_header, {
+        f"{package}/__init__.py": "",
+        f"{package}/pricing.py": "def price(): return 9\n",
+        f"{package}/export.py": "from .pricing import price\ndef own(): return price()\n",
+        "main.py": f"from {package}.export import price\ndef order(): return price()\n",
+    })
+    for operation in ("parse", "sync"):
+        assert run_task(client, auth_header, project, operation)["status"] == "success"
+        with test_database["session_factory"]() as db:
+            rows = call_rows(db, project)
+            assert {(path, target) for _, path, target, _, _ in rows} == {
+                (f"{package}/export.py", f"{package}/pricing.py::price"),
+                ("main.py", f"{package}/pricing.py::price"),
+            }
+
+
+def test_source_root_aliases_do_not_capture_outside_imports(client, auth_header, test_database):
+    project, _ = create(client, auth_header, {
+        "backend/helpers.py": "def lookup(): return 1\n",
+        "backend/worker.py": "from helpers import lookup\ndef run(): return lookup()\n",
+        "backend/json.py": "def loads(data): return 9\n",
+        "src/billing/__init__.py": "from .fees import charge\n",
+        "src/billing/fees.py": "def charge(): return 7\n",
+        "main.py": (
+            "import json\nfrom helpers import lookup\nfrom billing import charge\n"
+            "def order(): return json.loads('5'), lookup(), charge()\n"
+        ),
+    })
+    for operation in ("parse", "sync"):
+        assert run_task(client, auth_header, project, operation)["status"] == "success"
+        with test_database["session_factory"]() as db:
+            main = db.query(SourceFile).filter_by(project_id=project, relative_path="main.py").one()
+            imports = db.query(Dependency).filter_by(
+                project_id=project, source_file_id=main.id, relation_type="imports",
+            )
+            assert {edge.evidence for edge in imports if edge.target_file_id} == {"from billing import charge"}
+            assert {(path, target) for _, path, target, _, _ in call_rows(db, project)} == {
+                ("backend/worker.py", "backend/helpers.py::lookup"),
+                ("main.py", "src/billing/fees.py::charge"),
+            }
+
+
+def test_implicit_class_receivers_are_not_callable_instances(client, auth_header, test_database):
+    project, _ = create(client, auth_header, {
+        "worker.py": """class Worker:
+    def __new__(kind, retry=True):
+        if retry: return kind(False)
+        return super().__new__(kind)
+    def __init_subclass__(kind): kind()
+    def __class_getitem__(kind, item): return kind()
+    def __call__(self): return 1
+    def run(instance): return instance()
+""",
+    })
+    assert run_task(client, auth_header, project)["status"] == "success"
+    with test_database["session_factory"]() as db:
+        assert [(site["caller"], target) for _, _, target, _, site in call_rows(db, project)
+                if site["source"] in {"kind(False)", "kind()", "instance()"}] == [
+            ("Worker.run", "worker.py::Worker.__call__"),
+        ]

@@ -1,6 +1,11 @@
 import type { FunctionItem } from '@/types'
 import type { LocationQuery } from 'vue-router'
 
+// 旧索引可能没有可识别的后缀。仅排除已知的非 Python 源码。
+export function supportsTestScenarios(filePath?: string): boolean {
+  return !/\.(?:vue|[cm]?[jt]sx?|java|go)$/i.test(filePath ?? '')
+}
+
 export function functionQuery(fn: FunctionItem, project: string) {
   return { project, fn: fn.id, file: fn.filePath, name: fn.name, line: String(fn.startLine),
     version: fn.version || '', accessor: fn.accessor || '', hash: fn.hash || '' }

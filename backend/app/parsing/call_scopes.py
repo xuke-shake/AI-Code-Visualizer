@@ -254,7 +254,9 @@ class _Scope(ast.NodeVisitor):
             receiver = None
             if self.owner:
                 if not decorators:
-                    receiver = _Receiver(self.owner, on_class=False)
+                    # 这三个特殊方法即使没有 @classmethod，首参也接收类。
+                    on_class = node.name in {"__new__", "__init_subclass__", "__class_getitem__"}
+                    receiver = _Receiver(self.owner, on_class=on_class)
                 elif len(decorators) == 1 and (kind := self._receiver_decorator(decorators[0])):
                     receiver = _Receiver(self.owner, on_class=kind == "classmethod")
             self.pending.append(_FunctionScope(definition, table, receiver))
@@ -506,6 +508,9 @@ class _Scope(ast.NodeVisitor):
             overwritten = any(".".join(path[:end]) in self.bindings for end in range(2, len(path) + 1))
             binding = self.bindings.get(root)
             if isinstance(binding, _Receiver):
+                # 实例自身作为可调用对象时查找 __call__，类接收者 cls() 仍是构造。
+                if len(path) == 1 and not binding.on_class:
+                    path = (root, "__call__")
                 binding = binding.owner
             if isinstance(binding, Definition):
                 overwritten |= any(_ClassWrite(binding, path[1:end]) in self.bindings for end in range(2, len(path) + 1))

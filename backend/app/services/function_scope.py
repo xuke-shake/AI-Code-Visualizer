@@ -31,6 +31,36 @@ def _functions(project: Project):
     )
 
 
+SCRIPT_EXTENSIONS = (".vue", ".ts", ".tsx")
+
+
+def script_boundaries(db: Session, project_id: int, paths: dict[int, str]) -> dict:
+    """Parse each indexed module once, including scripts containing inline functions."""
+    if not paths:
+        return {}
+    from app.parsing.vue_parser import function_column_map
+
+    modules = db.execute(select(CodeChunk.file_id, CodeChunk.content).where(
+        CodeChunk.project_id == project_id, CodeChunk.file_id.in_(paths), CodeChunk.chunk_type == "module",
+    ))
+    return {file_id: function_column_map(content, paths[file_id]) for file_id, content in modules}
+
+
+def clip_function(symbol: Symbol, content: str, boundaries: dict) -> str | None:
+    key = (symbol.qualified_name or symbol.name, symbol.start_line, symbol.end_line)
+    columns = boundaries.get(symbol.file_id, {}).get(key)
+    if not columns:
+        return None
+    lines = content.split("\n")
+    lines[-1] = lines[-1][:columns[1]]
+    lines[0] = lines[0][columns[0]:]
+    return "\n".join(lines)
+
+
+def scoped_script_content(db: Session, symbol: Symbol, path: str, content: str) -> str | None:
+    return clip_function(symbol, content, script_boundaries(db, symbol.project_id, {symbol.file_id: path}))
+
+
 def list_indexed_functions(db: Session, project: Project) -> list[dict]:
     if not has_current_index(project):
         return []
@@ -39,17 +69,21 @@ def list_indexed_functions(db: Session, project: Project) -> list[dict]:
         CodeChunk.chunk_type == Symbol.kind, CodeChunk.symbol_name == func.coalesce(Symbol.qualified_name, Symbol.name),
         CodeChunk.start_line == Symbol.start_line, CodeChunk.end_line == Symbol.end_line,
     ))
-    rows = db.execute(stmt.order_by(SourceFile.relative_path, Symbol.start_line, Symbol.id))
-    return [
-        {
+    rows = db.execute(stmt.order_by(SourceFile.relative_path, Symbol.start_line, Symbol.id)).all()
+    scripts = {s.file_id: path for s, path, _ in rows if path.lower().endswith(SCRIPT_EXTENSIONS)}
+    boundaries = script_boundaries(db, project.id, scripts)
+    result = []
+    for symbol, path, content in rows:
+        if content and symbol.file_id in scripts:
+            content = clip_function(symbol, content, boundaries)
+        result.append({
             "id": symbol.id, "name": symbol.name, "qualified_name": symbol.qualified_name or symbol.name,
             "file_path": path, "start_line": symbol.start_line, "end_line": symbol.end_line,
             "source_revision": project.last_index_version, "version": project.last_index_version,
             "accessor": accessor_role(content) if content else None,
             "hash": logic_hash(content) if content else None,
-        }
-        for symbol, path, content in rows
-    ]
+        })
+    return result
 
 
 def get_indexed_function(db: Session, project: Project, function_id: int, source_revision: str | None) -> Symbol:

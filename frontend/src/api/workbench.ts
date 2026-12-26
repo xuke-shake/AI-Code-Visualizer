@@ -1,4 +1,5 @@
 import { requestData } from './http'
+import { supportsTestScenarios } from '@/utils/functionIdentity'
 import type { DiagramVersionSummary, IndexedFunction, FunctionItem } from '@/types'
 
 export async function fetchFunctionsApi(projectId: string): Promise<IndexedFunction[]> {
@@ -25,7 +26,7 @@ export function scenarioFunction(item: IndexedFunction): FunctionItem {
 }
 
 export async function fetchScenarioFunctions(projectId: string) {
-  return (await fetchFunctionsApi(projectId)).map(scenarioFunction)
+  return (await fetchFunctionsApi(projectId)).filter((fn) => supportsTestScenarios(fn.filePath)).map(scenarioFunction)
 }
 
 export async function fetchDiagramVersionsApi(projectId: string): Promise<DiagramVersionSummary[]> {

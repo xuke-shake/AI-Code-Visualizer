@@ -16,9 +16,10 @@ from app.models.analysis_task import AnalysisTask
 from app.models.project import Project
 from app.models.repository import Repository
 from app.parsing import (
-    FileAnalysisError, dependency_cache, extract_file_dependencies, index_python_file,
-    parse_project, prepare_parse,
+    INDEXED_LANGUAGES, FileAnalysisError, dependency_cache, extract_file_dependencies, index_source_file,
+    parse_project, prepare_parse, script_symbols,
 )
+from app.parsing.dependency_analyzer import refresh_dependencies
 from app.parsing.source_lines import split_source_lines
 from app.parsing.file_scanner import scan_zip_inventory
 from app.parsing.tree_parser import parse_source
@@ -284,15 +285,16 @@ class IndexService:
                         message="部分文件解析失败，旧索引已保留" if retained_old_index else "部分文件解析失败，尚未建立可用索引",
                         failure_source=failure_source, diagnostics=stats.diagnostics, retained_old_index=retained_old_index, deadline=deadline,
                     )
-                if stats["python_files"] == 0:
+                if not any(info["language"] in INDEXED_LANGUAGES for info in stats.inventory.values()):
                     return self._persist_failed(
-                        task_id, project_id, "解析", message="没有可分析的Python源码",
+                        task_id, project_id, "解析", message="没有可分析的 Python、Vue 或 TypeScript 源码",
                         failure_source=failure_source, diagnostics=stats.diagnostics, retained_old_index=retained_old_index, deadline=deadline,
                     )
 
                 unchanged = old_contract_valid and old_hashes == {path: info["hash"] for path, info in stats.inventory.items()}
                 if unchanged:
                     rebuild.rollback()
+                    refresh_dependencies(self.db, project_id, dependency_cache(existing.values(), stats.inventory))
                 else:
                     rebuild.commit()
                     self._mark_all_diagrams_outdated(project_id)
@@ -310,11 +312,16 @@ class IndexService:
                 if is_git and project.repository:
                     project.repository.commit_hash = git_commit
                 self.db.flush()
+                summary = self._index_summary(project)
+                script_note = "".join(
+                    f"{label} 文件 {summary[key]} 个，"
+                    for key, label in (("vue_files", "Vue"), ("typescript_files", "TypeScript")) if key in summary
+                )
                 finish_success(
                     self.db, task_id,
                     f"解析完成：文件 {stats['source_files']} 个，Python 文件 {stats['python_files']} 个，"
-                    f"符号 {stats['symbols']} 个，代码块 {stats['chunks']} 个，依赖 {stats['dependencies']} 条",
-                    {**self._index_summary(project), "diagnostics": stats.diagnostics, "unchanged": unchanged, "code_version": revision},
+                    f"{script_note}符号 {stats['symbols']} 个，代码块 {stats['chunks']} 个，依赖 {stats['dependencies']} 条",
+                    {**summary, "diagnostics": stats.diagnostics, "unchanged": unchanged, "code_version": revision},
                     deadline=deadline,
                 )
                 self.db.commit()
@@ -374,10 +381,10 @@ class IndexService:
 
             new_files = scan_zip_inventory(zip_path)
             diagnostics = list(getattr(new_files, "diagnostics", []))
-            if diagnostics or not any(info["language"] == "python" for info in new_files.values()):
+            if diagnostics or not any(info["language"] in INDEXED_LANGUAGES for info in new_files.values()):
                 return self._persist_failed(
                     task_id, project_id, "同步",
-                    message="源码编码或扫描失败" if diagnostics else "没有可分析的Python源码",
+                    message="源码编码或扫描失败" if diagnostics else "没有可分析的 Python、Vue 或 TypeScript 源码",
                     failure_source=failure_source, diagnostics=diagnostics, retained_old_index=retained_old_index,
                 )
             if indexed_upload_id is not None:
@@ -427,6 +434,7 @@ class IndexService:
                 )
             total_changes = len(added) + len(modified) + len(deleted)
             if total_changes == 0:
+                refresh_dependencies(self.db, project_id, dependency_cache(existing.values(), new_files))
                 project.status = "ready"
                 project.active_parse_task_id = None
                 save_index_sources(self.db, project_id, project.last_index_version, new_files)
@@ -546,6 +554,8 @@ class IndexService:
             "index_version": project.last_index_version,
             "source_files": sum(file_counts.values()),
             "python_files": file_counts.get("python", 0),
+            **({"vue_files": file_counts["vue"]} if "vue" in file_counts else {}),
+            **({"typescript_files": file_counts["typescript"]} if "typescript" in file_counts else {}),
             "symbols": self.db.scalar(select(func.count()).select_from(Symbol).where(Symbol.project_id == project.id)),
             "chunks": self.db.scalar(select(func.count()).select_from(CodeChunk).where(CodeChunk.project_id == project.id)),
             "dependencies": dependencies,
@@ -569,7 +579,7 @@ class IndexService:
             identities_by_file[symbol.file_id].add(identity(symbol))
 
         for path, source_file in existing.items():
-            if source_file.language != "python":
+            if source_file.language not in INDEXED_LANGUAGES:
                 continue
             info = inventory.get(path)
             if source_file.parse_status not in {"parsed", "empty"}:
@@ -582,7 +592,9 @@ class IndexService:
                         or identities_by_file[source_file.id] or (same_file and info["content"].strip())):
                     return False
                 continue
-            if not source_file.control_flow or source_file.control_flow.get("version") != source_file.file_hash:
+            if source_file.language == "python" and (
+                not source_file.control_flow or source_file.control_flow.get("version") != source_file.file_hash
+            ):
                 return False
             module = modules_by_file.get(source_file.id)
             if module is None or module.start_line != 1 or module.end_line != source_file.line_count:
@@ -593,7 +605,9 @@ class IndexService:
             if module.content != "\n".join(lines) or len(lines) != source_file.line_count:
                 return False
             try:
-                expected = parse_source(module.content + "\n")
+                text = module.content + "\n"
+                expected = (parse_source(text) if source_file.language == "python"
+                            else script_symbols(source_file.language, path, text))
             except SyntaxError:
                 return False
             if identities_by_file[source_file.id] != {identity(s) for s in expected}:
@@ -645,13 +659,13 @@ class IndexService:
             self.db.add(sf)
         self.db.flush()
 
-        if info["language"] != "python":
+        if info["language"] not in INDEXED_LANGUAGES:
             sf.parse_status = "skipped"
             sf.control_flow = None
             sf.control_flow_error = None
             return sf
 
-        index_python_file(self.db, sf, info["content"])
+        index_source_file(self.db, sf, info["content"])
         self.db.flush()
         return sf
 
